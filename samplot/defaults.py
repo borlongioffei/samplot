@@ -11,7 +11,7 @@ A value of None means "automatic".
 
 import copy
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 HOMEPAGE = "https://github.com/borlongioffei/samplot"
 FORMAT_VERSION = 2
 
@@ -86,15 +86,17 @@ DEFAULT_SETTINGS = {
         "meta_title": "", "meta_author": "", "meta_subject": "", "meta_keywords": "",
     },
     "broken": {
-        # X and/or Y axis split into 2 or 3 pieces (ranges in plotted units)
-        "x_on": False, "x_n": 2,
-        "x1_min": None, "x1_max": None, "x2_min": None, "x2_max": None,
-        "x3_min": None, "x3_max": None,
-        "y_on": False, "y_n": 2,
-        "y1_min": None, "y1_max": None, "y2_min": None, "y2_max": None,
-        "y3_min": None, "y3_max": None,
-        "x_size": "range", "x_ratios": "1 1 1",   # piece widths
-        "y_size": "range", "y_ratios": "1 1 1",   # piece heights
+        # X and/or Y axis with up to 3 breaks: the values from 'from' to 'to'
+        # are left out (plotted units).  The axis range is the one of
+        # xaxis / yaxis (or automatic).
+        "x_on": False,
+        "x_break1_from": None, "x_break1_to": None, "x_break2_from": None,
+        "x_break2_to": None, "x_break3_from": None, "x_break3_to": None,
+        "y_on": False,
+        "y_break1_from": None, "y_break1_to": None, "y_break2_from": None,
+        "y_break2_to": None, "y_break3_from": None, "y_break3_to": None,
+        "x_size": "range", "x_ratios": "1, 1, 1, 1",   # piece widths
+        "y_size": "range", "y_ratios": "1, 1, 1, 1",   # piece heights
         "gap": 3.0,                # % of the plot width (X) / height (Y)
         "mark": "slash",           # slash | double | none
         "mark_size": 8.0,          # pt
@@ -216,7 +218,6 @@ TAG_HA = [("left", "left"), ("center", "center"), ("right", "right")]
 
 DRAG_MODES = [("off", "Off"), ("x", "X only"), ("y", "Y only"), ("xy", "X and Y")]
 
-BREAK_N = [(2, "2"), (3, "3")]
 BREAK_SIZE = [("range", "by range"), ("equal", "equal"), ("custom", "custom ratios")]
 BREAK_MARK = [("slash", "slash  /"), ("double", "double  //"), ("none", "none (gap only)")]
 SEP_UNITS = [("abs", "absolute"), ("pct", "% of curve height")]

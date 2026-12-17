@@ -101,9 +101,9 @@ def main():
     render.export_figure(prj, os.path.join(docs, "example.png"), "png")
 
     # The same data with a broken X axis (the 650-950 region left out)
-    S["broken"].update(x_on=True, x_n=2, x1_min=150.0, x1_max=640.0,
-                       x2_min=950.0, x2_max=1290.0, mark="double", gap=4.0)
-    S["xaxis"].update(major_step=100.0, minor="2")
+    S["broken"].update(x_on=True, x_break1_from=640.0, x_break1_to=950.0,
+                       mark="double", gap=4.0)
+    S["xaxis"].update(min=150.0, max=1290.0, major_step=100.0, minor="2")
     for ds in prj.datasets:
         ds.style["tag_x"] = 1240.0
     S["export"]["dpi"] = 600

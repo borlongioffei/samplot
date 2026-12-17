@@ -130,3 +130,32 @@ def test_colour_codes_and_marker_pictures(app):
     assert all(icons[m].width() == 18 for m, _ in D.MARKERS)
     fw = app.tabs.tabs_by_name["Curves"].fields["ds.marker"]
     assert fw.widget.winfo_class() == "TMenubutton"
+
+
+def zoom(app, x0, x1):
+    before = app.view_limits()
+    for ax in app.result.axes:
+        ax.set_xlim(x0, x1)
+    app.view_changed(before)
+    settle(app)
+
+
+def test_home_goes_back_to_the_axes_tab_ranges(app):
+    X = app.project.settings["xaxis"]
+    assert (X["min"], X["max"]) == (150.0, 1290.0)          # set in the example project
+    app.show_tab("Move data points")
+    zoom(app, 400, 600)                                     # temporary: nothing saved
+    assert (X["min"], X["max"]) == (150.0, 1290.0) and not app.modified
+    app.redraw()
+    assert tuple(app.result.ax.get_xlim()) == (400, 600)    # kept while working
+    app.toolbar.home()
+    settle(app)
+    assert tuple(app.result.ax.get_xlim()) == (150.0, 1290.0)
+    app.show_tab("Axes")                                    # here the zoom sets the ranges
+    zoom(app, 300, 900)
+    X = app.project.settings["xaxis"]
+    assert (X["min"], X["max"]) == (300.0, 900.0)
+    assert app.tabs.tabs_by_name["Axes"].fields["xaxis.min"].var.get() == "300"
+    app.toolbar.home()
+    settle(app)
+    assert tuple(app.result.ax.get_xlim()) == (300.0, 900.0)

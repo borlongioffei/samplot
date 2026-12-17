@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - 2026-12-17
+
+- **Home button**: it goes back to the ranges written in the Axes tab (it used to autoscale and erase them).
+- **Zoom and pan**: in the Axes tab they set the From / To values (rounded to what a screen pixel can tell); in every other tab they are only a temporary view, kept while you work (e.g. deleting or moving points) and never saved or exported. Typing new ranges or Autoscale ends it.
+- **Broken axes** are now given as **breaks**: up to 3 per axis, each with the value where it starts and the value where it ends (in any order; overlapping breaks are joined). The axis range is the one of the Axes tab, or automatic. A reversed axis also reverses the order of the pieces. Projects and styles of older versions are converted on opening (pieces become the axis range plus the breaks between them).
+- "Hide inner lines" stays on by default for broken axes.
+
 ## 0.4.0 - 2026-12-17
 
 - The "Kill data" tab is now **Move data points**, and the mouse works on the points **only while this tab is open**: elsewhere it goes back to its normal job, so points can't be deleted by accident. Ctrl+K opens the tab in Delete mode.

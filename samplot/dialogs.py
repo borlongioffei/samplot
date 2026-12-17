@@ -164,20 +164,19 @@ def graph_pages():
 
 def broken_groups():
     """Fields of the broken-axis settings (also used by the tool tab)."""
-    def piece(a, k):
-        return [F(f"broken.{a}{k}_min", f"{k}: from", "optfloat", width=7),
-                F(f"broken.{a}{k}_max", "to", "optfloat", width=7)]
+    def brk(a, k):
+        return [F(f"broken.{a}_break{k}_from", f"Break {k}: from", "optfloat", width=8),
+                F(f"broken.{a}_break{k}_to", "to", "optfloat", width=8)]
     groups = []
     for a, name in (("x", "X"), ("y", "Y")):
-        rows = [[F(f"broken.{a}_on", f"Break {name}", "bool"),
-                 F(f"broken.{a}_n", "pieces", "choice", D.BREAK_N, width=3)]]
-        rows += [piece(a, k) for k in (1, 2, 3)]
-        groups.append((f"{name} axis pieces (plotted units)", rows))
+        rows = [[F(f"broken.{a}_on", f"Break the {name} axis", "bool")]]
+        rows += [brk(a, k) for k in (1, 2, 3)]
+        groups.append((f"{name} axis breaks (plotted units)", rows))
     groups.append(("Piece sizes and gap", [
         [F("broken.x_size", "X widths", "choice", D.BREAK_SIZE, width=12),
-         F("broken.x_ratios", "ratios", "str", width=7)],
+         F("broken.x_ratios", "ratios", "str", width=10)],
         [F("broken.y_size", "Y heights", "choice", D.BREAK_SIZE, width=12),
-         F("broken.y_ratios", "ratios", "str", width=7)],
+         F("broken.y_ratios", "ratios", "str", width=10)],
         [F("broken.gap", "Gap (%)", "float", minv=0, maxv=30, width=6)],
     ]))
     groups.append(("Break marks", [

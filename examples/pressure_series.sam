@@ -8,8 +8,8 @@
 
 [samplot]
 format_version = 2
-program_version = "0.3.0"
-saved = "2026-12-16 21:51:09"
+program_version = "0.5.0"
+saved = "2026-12-17 12:02:26"
 
 [figure]
 width_cm = 8.5
@@ -155,25 +155,23 @@ meta_keywords = ""
 
 [broken]
 x_on = false
-x_n = 2
-x1_min = null
-x1_max = null
-x2_min = null
-x2_max = null
-x3_min = null
-x3_max = null
+x_break1_from = null
+x_break1_to = null
+x_break2_from = null
+x_break2_to = null
+x_break3_from = null
+x_break3_to = null
 y_on = false
-y_n = 2
-y1_min = null
-y1_max = null
-y2_min = null
-y2_max = null
-y3_min = null
-y3_max = null
+y_break1_from = null
+y_break1_to = null
+y_break2_from = null
+y_break2_to = null
+y_break3_from = null
+y_break3_to = null
 x_size = "range"
-x_ratios = "1 1 1"
+x_ratios = "1, 1, 1, 1"
 y_size = "range"
-y_ratios = "1 1 1"
+y_ratios = "1, 1, 1, 1"
 gap = 3.0
 mark = "slash"
 mark_size = 8.0

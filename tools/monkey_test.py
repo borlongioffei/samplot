@@ -287,7 +287,7 @@ def act_color():
     if pick.winfo_exists(): pick.destroy()
 
 def act_keys():
-    app.cw.focus_force()
+    app.cw.focus_set()            # "focus -force" can crash Tk 8.6 under Xvfb without a window manager
     for _ in range(rnd.randint(1, 4)):
         app.cw.event_generate(rnd.choice(["<Left>", "<Right>", "<Up>", "<Down>", "<Shift-Up>"]))
 

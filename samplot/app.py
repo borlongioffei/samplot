@@ -47,6 +47,7 @@ SHORT_KIND = {"line": "line", "scatter": "dots", "line+markers": "line+mk",
 NOT_STYLE = {("xaxis", "min"), ("xaxis", "max"), ("yaxis", "min"), ("yaxis", "max")}
 SKULL = "pirate"          # X11 cursor: skull and crossbones
 POINTS_TAB = "Move data points"
+AXES_TAB = "Axes"
 POINT_MODES = [("off", "Off"), ("kill", "\u2620 Delete"), ("move", "\u2725 Move")]
 MOVE_DIRS = [("y", "Only Y"), ("x", "Only X"), ("xy", "Free")]
 MOVE_CURSORS = {"y": "sb_v_double_arrow", "x": "sb_h_double_arrow", "xy": "fleur"}
@@ -103,11 +104,18 @@ MOVE DATA POINTS (tab)
       only in X, or freely.
   Ctrl+Z undoes both.
 
+ZOOM AND HOME (toolbar at the bottom left)
+  In the Axes tab the zoom lens and the pan hand set the From / To values of
+  the axes.  In every other tab they only change the view for a while (e.g.
+  to look closely at a point before deleting it): the project and the export
+  keep the ranges of the Axes tab.  The Home button always goes back to the
+  ranges written in the Axes tab.  Autoscale (Axes tab, Ctrl+R) empties them.
+
 AXES, BROKEN AXIS, TEXT & LEGEND, FIGURE & EXPORT (tabs)
-  Ranges, scales, labels, ticks; axes broken in 2 or 3 pieces with all the
-  details of the break marks; title, fonts, legend (drag it with the mouse);
-  figure size in cm, export to PDF / SVG / EPS / PNG.  The Graph menu opens
-  dialogs with every single setting.
+  Ranges, scales, labels, ticks; up to 3 breaks on each axis, each given by
+  where it starts and where it ends, with all the details of the break marks;
+  title, fonts, legend (drag it with the mouse); figure size in cm, export to
+  PDF / SVG / EPS / PNG.  The Graph menu opens dialogs with every setting.
   Math text: $\\Delta\\nu$ (cm$^{-1}$), $P$ (GPa), $\\mathrm{H_2O}$.
 
 Every change can be undone with Ctrl+Z.
@@ -128,8 +136,7 @@ class NavToolbar(NavigationToolbar2Tk):
             self.app.set_coords(s)
 
     def _lims(self):
-        ax = self.app.result.ax if self.app.result else None
-        return None if ax is None else (tuple(ax.get_xlim()), tuple(ax.get_ylim()))
+        return self.app.view_limits()
 
     def press_pan(self, event):
         self._before = self._lims()
@@ -148,7 +155,7 @@ class NavToolbar(NavigationToolbar2Tk):
         self.app.view_changed(self._before)
 
     def home(self, *args):
-        self.app.autoscale("both")
+        self.app.home_view()
 
     def back(self, *args):
         before = self._lims()
@@ -221,6 +228,7 @@ class App:
         self.graph_dialog = self.export_dialog = None
         self.result = None
         self._drag = None
+        self.view_override = None     # temporary zoom outside the Axes tab
         self._legend_press = None
         self._canvas_px = None
         self._hover_t = 0.0
@@ -496,9 +504,17 @@ class App:
                         F("yaxis.show_labels", "Y numbers", "bool")]]),
             ("Range", [[Btn("Autoscale X", lambda: self.autoscale("x")),
                         Btn("Autoscale Y", lambda: self.autoscale("y"))],
-                       [Btn("All axis settings...", lambda: self.graph_dialog_open("X axis"))]]),
+                       [Btn("All axis settings...", lambda: self.graph_dialog_open("X axis"))],
+                       [Info("Zoom with the lens (or pan with the hand) of the toolbar while "
+                             "this tab is open: From and To take the values of the view.  In "
+                             "the other tabs the zoom is only temporary; Home always goes back "
+                             "to the values written here.", wrap=W)]]),
         ])
-        T.add_tab("Broken axis", dialogs.broken_groups())
+        bgroups = dialogs.broken_groups()
+        bgroups[0][1].append([Info("Each break leaves out the values from 'from' to 'to'.  The "
+                                   "axis range is the one of the Axes tab (or automatic); empty "
+                                   "rows are not used.", wrap=W)])
+        T.add_tab("Broken axis", bgroups)
         T.add_tab("Text & legend", [
             ("Title", [[F("title.text", "Text", "str", width=24, span=3)],
                        [F("title.size", "Size (pt)", "float", minv=1, width=5),
@@ -954,9 +970,19 @@ class App:
             except Exception:
                 pass
         hl = self.selected_ids() if self.points_mode() != "off" else ()
+        dropped = False
         try:
             self.result = render(self.project, self.fig, highlight=hl)
-            self.canvas.draw()
+            if self.view_override:
+                try:
+                    self._apply_view_override()
+                    self.canvas.draw()
+                except Exception:             # the temporary view can't be drawn: drop it
+                    self.view_override, dropped = None, True
+                    self.result = render(self.project, self.fig, highlight=hl)
+                    self.canvas.draw()
+            else:
+                self.canvas.draw()
         except Exception as exc:              # bad math text, impossible value, ...
             traceback.print_exc()
             self._draw_failed(exc)
@@ -968,6 +994,9 @@ class App:
         self.toolbar.update()
         if self.result.notes:
             self.set_status("⚠ " + "  ".join(self.result.notes))
+        elif dropped:
+            self.set_status("The temporary zoom could not be drawn: back to the ranges of the "
+                            "Axes tab.")
         return True
 
     def _draw_failed(self, exc):
@@ -987,26 +1016,79 @@ class App:
         finally:
             self._recovering = False
 
+    # ---- zoom, pan and Home
+    def view_limits(self):
+        """((xlim, ylim), ...) of every piece of the graph as it is shown."""
+        if self.result is None:
+            return None
+        return tuple((tuple(ax.get_xlim()), tuple(ax.get_ylim())) for ax in self.result.axes)
+
+    def _range_sig(self):
+        """What the axis ranges of the drawing depend on: if it changes, a
+        temporary zoom no longer applies."""
+        S = self.project.settings
+        part = {a: {k: S[a][k] for k in ("min", "max", "scale", "invert")}
+                for a in ("xaxis", "yaxis")}
+        part["broken"] = S["broken"]
+        return json.dumps(part, sort_keys=True, default=str)
+
     def view_changed(self, before):
-        """Called after toolbar zoom/pan: the visible range becomes the axis range."""
+        """After the toolbar zoom, pan, back or forward.  In the Axes tab the
+        view becomes the axis range (From / To); elsewhere it is only a
+        temporary view that Home takes back to the ranges of the Axes tab."""
         if self.result is None:
             return
-        if self.result.broken:
-            self.set_status("Broken axes: set the ranges of the pieces in the Broken axis tab.")
+        now = self.view_limits()
+        if before is not None and len(before) == len(now) and all(
+                np.allclose(b[0], n[0]) and np.allclose(b[1], n[1]) for b, n in zip(before, now)):
             return
-        ax = self.result.ax
-        xl, yl = tuple(ax.get_xlim()), tuple(ax.get_ylim())
-        if before is not None and np.allclose(before[0], xl) and np.allclose(before[1], yl):
+        if self.tabs.current() == AXES_TAB and not self.result.broken:
+            ax = self.result.ax
+            xl, yl = tuple(ax.get_xlim()), tuple(ax.get_ylim())
+            if not all(np.isfinite(v) and abs(v) < 1e300 for v in xl + yl):
+                self.set_status("This view cannot become the axis range (infinite values).")
+                return
+            self.push_undo("view")
+            S = self.project.settings
+            qx, qy = self._quantum(ax)        # round to what one screen pixel can tell
+            for key, lim, q in (("xaxis", xl, qx), ("yaxis", yl, qy)):
+                lo, hi = (float(f"{(round(v / q) * q if q and np.isfinite(v / q) else v):.10g}")
+                          for v in lim)
+                if lo == hi:
+                    lo, hi = (float(f"{v:.8g}") for v in lim)
+                S[key]["min"], S[key]["max"] = lo, hi
+            self.view_override = None
+            self.modified = True
+            self._update_title()
+            self.sync_dialogs()
+            self.tabs.sync(["xaxis", "yaxis"])
+            self.set_status("Axis ranges set from the view (X and Y From / To in this tab).  "
+                            "Autoscale or Ctrl+R: automatic ranges.")
             return
-        self.push_undo("view")
-        S = self.project.settings
-        S["xaxis"]["min"], S["xaxis"]["max"] = (float(f"{v:.8g}") for v in xl)
-        S["yaxis"]["min"], S["yaxis"]["max"] = (float(f"{v:.8g}") for v in yl)
-        self.modified = True
-        self._update_title()
-        self.sync_dialogs()
-        self.tabs.sync(["xaxis", "yaxis"])
-        self.set_status("Axis range set from the view (Ctrl+R or Home button: autoscale).")
+        self.view_override = dict(sig=self._range_sig(), lims=now)
+        where = ("Broken axes: the ranges of the pieces come from the Axes and Broken axis "
+                 "tabs, this zoom is only a view.  " if self.result.broken else
+                 "Temporary view, not saved and not exported (only in the Axes tab does the "
+                 "zoom set the ranges).  ")
+        self.set_status(where + "Home: back to the ranges of the Axes tab.")
+
+    def home_view(self):
+        """Home button: the ranges written in the Axes tab (or automatic)."""
+        self.view_override = None
+        self.redraw()
+        self.set_status("View: the ranges of the Axes tab.")
+
+    def _apply_view_override(self):
+        vo = self.view_override
+        if not vo:
+            return
+        axes = self.result.axes
+        if vo["sig"] != self._range_sig() or len(vo["lims"]) != len(axes):
+            self.view_override = None              # the ranges were changed meanwhile
+            return
+        for ax, (xl, yl) in zip(axes, vo["lims"]):
+            ax.set_xlim(xl)
+            ax.set_ylim(yl)
 
     def autoscale(self, which):
         S = self.project.settings
@@ -1815,15 +1897,16 @@ class App:
         nx, ny = float(ds.x[d["row"]]), float(ds.y[d["row"]])
         if d["how"] in ("x", "xy"):
             nx = d["x"] - float(st["x_offset"])
-            if qx:
+            if qx and np.isfinite(nx / qx):
                 nx = round(nx / qx) * qx
             nx = float(f"{nx:.10g}")
         if d["how"] in ("y", "xy"):
             ny = (d["y"] - float(st["y_offset"])) / ys
             q = qy / abs(ys) if qy else None
-            if q:
+            if q and np.isfinite(q) and q > 0:
                 q = 10.0 ** np.floor(np.log10(q))
-                ny = round(ny / q) * q
+                if np.isfinite(ny / q):
+                    ny = round(ny / q) * q
             ny = float(f"{ny:.10g}")
         return nx, ny
 
@@ -1836,6 +1919,10 @@ class App:
             self.redraw()
             return
         nx, ny = self._point_raw(d)
+        if not (np.isfinite(nx) and np.isfinite(ny)) or max(abs(nx), abs(ny)) >= 1e300:
+            self.redraw()
+            self.set_status("\u2725 The point cannot go there (the value would be infinite).")
+            return
         row = d["row"]
         ox, oy = float(ds.x[row]), float(ds.y[row])
         changes = []
@@ -2146,6 +2233,7 @@ class App:
         self.redo_stack.clear()
         self.modified = False
         self._pdrag = None
+        self.view_override = None
         self.points_var.set("off")
         self._sync_view_vars()
         self._update_title()
@@ -2229,7 +2317,9 @@ class App:
             messagebox.showerror("Export", f"Export failed:\n{exc}", parent=self.root)
             return
         self._last_dir = os.path.dirname(os.path.abspath(path))
-        self.set_status(f"Exported {path}")
+        self.set_status(f"Exported {path}" + (
+            "   (with the ranges of the Axes tab, not the temporary zoom: Home shows them)"
+            if self.view_override else ""))
 
     # ---- styles
     @staticmethod

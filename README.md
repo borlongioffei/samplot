@@ -97,13 +97,14 @@ Then bring the prepared XY data into samplot, and make them shine like gold.
 - Figure size in cm, background colours, margins (automatic or manual).
 - Global font family; separate font, size, weight, style and colour for the title, axis labels, tick numbers, legend and tags. Math text for units and symbols: `Raman shift (cm$^{-1}$)`, `$2\theta$ (deg)`.
 - Each axis: range, reversed direction, linear/log/symmetric-log scale, major tick step, minor ticks, tick direction, length, width and colour, mirrored ticks, number format.
-- **Broken axes**: X and/or Y split into 2 or 3 pieces, each with its own range. You set the piece widths (by range, equal or custom ratios) and the gap. The break marks can be a single or double slash, with their size, angle, line width and colour; you can also hide the inner frame lines and choose ticks on the inner sides. The axis labels stay centred on the whole graph.
+- **Zoom without losing your ranges**: the From / To values of the Axes tab are the ranges of the figure. In the Axes tab the zoom lens of the toolbar sets them from the view; in every other tab zooming is only temporary (e.g. to look closely at a point before deleting it): the project and the export keep the ranges of the Axes tab, and the **Home** button always goes back to them.
+- **Broken axes**: up to 3 breaks on X and/or Y. For each break you give where it starts and where it ends: those values are left out, and the rest of the axis range (the one of the Axes tab, or automatic) is drawn in pieces. You set the piece widths (by range, equal or custom ratios) and the gap. The break marks can be a single or double slash, with their size, angle, line width and colour; you can also hide the inner frame lines and choose ticks on the inner sides. The axis labels stay centred on the whole graph.
 - Frame, grid; legend position (also outside the plot, or dragged with the mouse), columns, order, fonts, frame.
 - Toolbar zoom/pan; the zoomed range becomes the axis range.
 
 ![Broken axis tab](docs/screenshot_broken.png)
 
-<p align="center"><sub>Broken X axis: the Broken axis tab shows every setting of the pieces, gap and marks.</sub></p>
+<p align="center"><sub>Broken X axis: the Broken axis tab shows every setting of the breaks, gap and marks.</sub></p>
 
 ## Figures ready for publication
 
@@ -197,7 +198,9 @@ samplot examples/pressure_series.sam    # open a project
 | Move a point | Move data points tab, Move (only Y / only X / free), then drag the dot |
 | Edit a table cell | double-click it in the table window (Enter: next row, Tab: next column) |
 | Move the legend | drag it with the mouse |
-| Zoom / pan | toolbar at the bottom left; Home button or Ctrl+R: autoscale |
+| Zoom / pan | toolbar at the bottom left: in the Axes tab it sets the ranges, in the other tabs it is temporary |
+| Back to the ranges of the Axes tab | Home button of the toolbar |
+| Automatic ranges | Autoscale X / Y (Axes tab) or Ctrl+R |
 | Show / hide a dataset | click its ✓ in the list, or Space |
 | Dataset properties | double-click in the list, or Enter |
 | Undo / redo | Ctrl+Z / Ctrl+Y |

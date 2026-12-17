@@ -32,6 +32,8 @@ newer versions of the program.
 
 import datetime
 import json
+import math
+import re
 
 import numpy as np
 
@@ -171,8 +173,50 @@ def _int(v, default):
         return default
 
 
+def migrate_settings(settings):
+    """Settings written by samplot 0.4 and older: a broken axis was given as
+    2 or 3 pieces (x_n, x1_min, x1_max, ...).  They become the axis range plus
+    the breaks between the pieces.  Returns notes for the user."""
+    B = settings.get("broken")
+    if not isinstance(B, dict):
+        return []
+    notes = []
+
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    for a in ("x", "y"):
+        old = [k for k in list(B) if re.fullmatch(rf"{a}(_n|[123]_(min|max))", k)]
+        if not old:
+            continue
+        vals = {k: B.pop(k) for k in old}
+        n = vals.get(f"{a}_n", 2)
+        n = int(n) if num(n) and int(n) in (2, 3) else 2
+        pieces = []
+        for k in range(1, n + 1):
+            lo, hi = vals.get(f"{a}{k}_min"), vals.get(f"{a}{k}_max")
+            if num(lo) and num(hi) and lo != hi:
+                pieces.append((float(min(lo, hi)), float(max(lo, hi))))
+        pieces.sort()
+        if len(pieces) < 2:
+            continue
+        k = 0
+        for (_, h0), (l1, _) in zip(pieces, pieces[1:]):
+            if l1 > h0:
+                k += 1
+                B[f"{a}_break{k}_from"], B[f"{a}_break{k}_to"] = h0, l1
+        if B.get(f"{a}_on") is True:
+            axis = settings.setdefault(f"{a}axis", {})
+            if isinstance(axis, dict):
+                axis["min"], axis["max"] = pieces[0][0], pieces[-1][1]
+            notes.append(f"broken {a.upper()} axis of an older samplot converted: range "
+                         f"{pieces[0][0]:g} to {pieces[-1][1]:g}, {k} break(s)")
+    return notes
+
+
 def project_from_text(text):
     settings, datasets, warnings = parse_project_text(text)
+    warnings.extend(migrate_settings(settings))
     known = set(D.DEFAULT_SETTINGS) | {"samplot", "xyplot"}
     if not datasets and not (set(settings) & known):
         raise ValueError("this is not a samplot project file (no known [section] found)")
@@ -260,6 +304,7 @@ def load_project(path):
 def load_style(path):
     """Read only the settings sections of a project/style file."""
     settings, _, warnings = parse_project_text(_read(path))
+    warnings.extend(migrate_settings(settings))
     settings.pop("samplot", None)
     settings.pop("xyplot", None)       # files of the pre-release name
     return settings, warnings

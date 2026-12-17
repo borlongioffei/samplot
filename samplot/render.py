@@ -118,18 +118,120 @@ class SafeMultipleLocator(ticker.MultipleLocator):
 
 
 # ------------------------------------------------------------------ broken axes
-def segments(settings, a):
-    """Validated pieces [(lo, hi), ...] of axis a ("x"/"y"), or None if not broken."""
+MAX_BREAKS = 3
+
+
+def breaks(settings, a, notes=None):
+    """The breaks of axis a ("x"/"y") as sorted, merged (from, to) intervals
+    of plotted values that are left out; [] if the axis is not broken."""
     B = settings["broken"]
     if not B[f"{a}_on"]:
-        return None
-    segs = []
-    for k in range(1, int(B[f"{a}_n"]) + 1):
-        lo, hi = B[f"{a}{k}_min"], B[f"{a}{k}_max"]
-        if lo is None or hi is None or float(lo) == float(hi):
+        return []
+    out = []
+    for k in range(1, MAX_BREAKS + 1):
+        f, t = B.get(f"{a}_break{k}_from"), B.get(f"{a}_break{k}_to")
+        if f is None and t is None:
             continue
-        segs.append((min(float(lo), float(hi)), max(float(lo), float(hi))))
-    return segs if len(segs) >= 2 else None
+        if f is None or t is None:
+            if notes is not None:
+                notes.append(f"{a.upper()} break {k}: both 'from' and 'to' are needed")
+            continue
+        f, t = float(f), float(t)
+        if f == t:
+            if notes is not None:
+                notes.append(f"{a.upper()} break {k}: 'from' and 'to' are equal")
+            continue
+        out.append((min(f, t), max(f, t)))
+    out.sort()
+    merged = []
+    for lo, hi in out:
+        if merged and lo <= merged[-1][1]:            # overlapping breaks: one break
+            merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def _data_extent(project, a):
+    """Smallest and largest plotted value of the drawn datasets along a."""
+    lo, hi = np.inf, -np.inf
+    with np.errstate(invalid="ignore"):
+        for ds in project.datasets:
+            s = ds.style
+            if not s["visible"]:
+                continue
+            if a == "x":
+                arrs = [ds.plot_x()]
+            else:
+                y = ds.plot_y()
+                arrs = [y]
+                e = ds.plot_yerr()
+                if e is not None and s["show_errors"]:
+                    arrs += [y - e, y + e]
+                if s["kind"] in ("sticks", "area"):
+                    arrs.append(np.array([float(s["baseline"]) * float(s["y_scale"])
+                                          + float(s["y_offset"])]))
+            for v in arrs:
+                v = _finite(np.asarray(v, dtype=float))
+                if v.size and np.isfinite(v).any():
+                    lo, hi = min(lo, float(np.nanmin(v))), max(hi, float(np.nanmax(v)))
+    return (lo, hi) if np.isfinite(lo) and np.isfinite(hi) else None
+
+
+def axis_range(project, a):
+    """Range (low, high) of axis a: the one set by the user, or the data
+    range with the axis margin, as matplotlib would choose it."""
+    A = project.settings[f"{a}axis"]
+    umin, umax = A["min"], A["max"]
+    if umin is not None and umax is not None and float(umin) != float(umax):
+        return tuple(sorted((float(umin), float(umax))))
+    ext = _data_extent(project, a) or (0.0, 1.0)
+    m = max(0.0, float(A["margin"]))
+    dlo, dhi = ext
+    if A["scale"] == "log" and dlo > 0:
+        l0, l1 = math.log10(dlo), math.log10(dhi)
+        span = (l1 - l0) or 1.0
+        lo, hi = 10 ** max(-300.0, l0 - m * span), 10 ** min(300.0, l1 + m * span)
+    else:
+        span = (dhi - dlo) or (abs(dlo) or 1.0)
+        lo, hi = max(-1e300, dlo - m * span), min(1e300, dhi + m * span)
+    lo = lo if umin is None else float(umin)
+    hi = hi if umax is None else float(umax)
+    if lo > hi:
+        lo, hi = hi, lo
+    if lo == hi:
+        lo, hi = lo - 0.5, hi + 0.5
+    return lo, hi
+
+
+def segments(project, a, notes=None):
+    """Pieces [(low, high), ...] of axis a, in increasing order, that the
+    breaks leave of the axis range; None if the axis is not broken."""
+    brk = breaks(project.settings, a, notes)
+    if not brk:
+        if project.settings["broken"][f"{a}_on"] and notes is not None:
+            notes.append(f"{a.upper()} axis: break on, but no complete break "
+                         "('from' and 'to') is given")
+        return None
+    lo, hi = axis_range(project, a)
+    pieces, start = [], lo
+    for b0, b1 in brk:
+        if b1 <= lo or b0 >= hi:
+            if notes is not None:
+                notes.append(f"{a.upper()} break {b0:g} to {b1:g} is outside the axis range "
+                             f"{lo:.6g} to {hi:.6g}")
+            continue
+        if b0 > start:
+            pieces.append((start, b0))
+        start = max(start, b1)
+    if start < hi:
+        pieces.append((start, hi))
+    if len(pieces) < 2:
+        if notes is not None:
+            notes.append(f"{a.upper()} axis: the breaks leave less than two pieces of the range "
+                         f"{lo:.6g} to {hi:.6g}; the axis is not broken")
+        return None
+    return pieces
 
 
 def _ratios(B, a, segs, scale):
@@ -295,6 +397,13 @@ def _limits(ax, which, A):
         hi = cur[1] if hi is None else float(hi)
         if lo != hi:
             set_lim(lo, hi)
+    if A["scale"] == "log":
+        # absurd data (e.g. 1e-318) would give a log axis whose ticks overflow
+        lo, hi = get_lim()
+        c_lo = min(max(lo, 1e-150), 1e150) if np.isfinite(lo) else 1e-150
+        c_hi = min(max(hi, 1e-150), 1e150) if np.isfinite(hi) else 1e150
+        if (c_lo, c_hi) != (lo, hi) and c_lo != c_hi:
+            set_lim(c_lo, c_hi)
     inverted = ax.xaxis_inverted() if which == "x" else ax.yaxis_inverted()
     if A["invert"] and not inverted:
         (ax.invert_xaxis if which == "x" else ax.invert_yaxis)()
@@ -500,11 +609,16 @@ def render(project, fig, highlight=()):
     fig.clear()
     F, B = S["figure"], S["broken"]
     fig.set_facecolor(F["facecolor"])
-    xsegs, ysegs = segments(S, "x"), segments(S, "y")
+    notes = []
+    xsegs, ysegs = segments(project, "x", notes), segments(project, "y", notes)
+    # pieces in drawing order: columns left to right, rows bottom to top
+    if xsegs and S["xaxis"]["invert"]:
+        xsegs = xsegs[::-1]
+    if ysegs and S["yaxis"]["invert"]:
+        ysegs = ysegs[::-1]
     broken = bool(xsegs or ysegs)
     ncols = len(xsegs) if xsegs else 1
     nrows = len(ysegs) if ysegs else 1
-    notes = []
     if F["layout"] == "manual" and (F["left"] >= F["right"] or F["bottom"] >= F["top"]):
         notes.append("manual margins need left < right and bottom < top: automatic margins used")
         F = dict(F, layout="tight")
@@ -539,10 +653,6 @@ def render(project, fig, highlight=()):
         pieces = [[main]]
     res = RenderResult(pieces, main, broken)
     res.notes.extend(notes)
-    if S["broken"]["x_on"] and not xsegs:
-        res.notes.append("X break needs at least two pieces with 'from' different from 'to'.")
-    if S["broken"]["y_on"] and not ysegs:
-        res.notes.append("Y break needs at least two pieces with 'from' different from 'to'.")
 
     hl = set(highlight)
     dim = bool(hl) and bool(S["view"]["kill_dim"])

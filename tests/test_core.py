@@ -141,13 +141,85 @@ def test_project_roundtrip_tables():
 def test_broken_axes(xb, yb):
     p = make_project()
     B = p.settings["broken"]
-    B.update(x_on=xb, x1_min=0.0, x1_max=40.0, x2_min=60.0, x2_max=100.0,
-             y_on=yb, y1_min=0.0, y1_max=20.0, y2_min=25.0, y2_max=40.0, mark="double")
+    B.update(x_on=xb, x_break1_from=40.0, x_break1_to=60.0,
+             y_on=yb, y_break1_from=20.0, y_break1_to=25.0, mark="double")
     fig = Figure(figsize=(4, 3))
     res = render.render(p, fig, highlight=[p.datasets[0].id])
     FigureCanvasAgg(fig).draw()
     assert res.broken and len(res.axes) == (2 if xb else 1) * (2 if yb else 1)
     assert res.legend is not None
+
+
+def test_breaks_make_pieces():
+    p = make_project()
+    p.settings["xaxis"].update(min=0.0, max=100.0)
+    B = p.settings["broken"]
+    B.update(x_on=True, x_break1_from=70.0, x_break1_to=80.0,       # given in any order
+             x_break2_from=20.0, x_break2_to=10.0, x_break3_from=45.0, x_break3_to=50.0)
+    assert render.segments(p, "x") == [(0.0, 10.0), (20.0, 45.0), (50.0, 70.0), (80.0, 100.0)]
+    fig = Figure(figsize=(6, 3))
+    res = render.render(p, fig)
+    FigureCanvasAgg(fig).draw()
+    assert len(res.axes) == 4 and res.axes[0].get_xlim() == (0.0, 10.0)
+    # reversed axis: the pieces go from high to low, left to right
+    p.settings["xaxis"]["invert"] = True
+    res = render.render(p, fig)
+    assert res.axes[0].get_xlim() == (100.0, 80.0) and res.axes[-1].get_xlim() == (10.0, 0.0)
+    # overlapping breaks become one; breaks outside the range are noted
+    B.update(x_break1_from=10.0, x_break1_to=30.0, x_break2_from=25.0, x_break2_to=40.0,
+             x_break3_from=150.0, x_break3_to=160.0)
+    notes = []
+    assert render.segments(p, "x", notes) == [(0.0, 10.0), (40.0, 100.0)]
+    assert any("outside" in n for n in notes)
+    # incomplete or empty: not broken, with a note
+    B.update(x_break1_from=10.0, x_break1_to=None, x_break2_from=None, x_break2_to=None,
+             x_break3_from=None, x_break3_to=None)
+    notes = []
+    assert render.segments(p, "x", notes) is None and notes
+
+
+def test_breaks_with_automatic_range():
+    p = make_project()                       # x from 1 to 100 (+ offset 1.5), no range set
+    B = p.settings["broken"]
+    B.update(x_on=True, x_break1_from=40.0, x_break1_to=60.0)
+    segs = render.segments(p, "x")
+    assert len(segs) == 2 and segs[0][1] == 40.0 and segs[1][0] == 60.0
+    assert segs[0][0] < 1.0 and segs[1][1] > 101.5          # data range plus the margin
+
+
+def test_old_broken_axis_is_converted():
+    text = """[samplot]
+format_version = 2
+[xaxis]
+min = null
+max = null
+[broken]
+x_on = true
+x_n = 3
+x1_min = 150.0
+x1_max = 640.0
+x2_min = 950.0
+x2_max = 1100.0
+x3_min = 1200.0
+x3_max = 1290.0
+y_on = false
+y_n = 2
+y1_min = null
+y1_max = null
+[dataset]
+label = "a"
+[data]
+150 1
+1290 2
+"""
+    q, warnings = projectio.project_from_text(text)
+    B, X = q.settings["broken"], q.settings["xaxis"]
+    assert (X["min"], X["max"]) == (150.0, 1290.0)
+    assert (B["x_break1_from"], B["x_break1_to"]) == (640.0, 950.0)
+    assert (B["x_break2_from"], B["x_break2_to"]) == (1100.0, 1200.0)
+    assert B["x_break3_from"] is None and B["y_on"] is False
+    assert not any("unknown" in w for w in warnings)
+    assert render.segments(q, "x") == [(150.0, 640.0), (950.0, 1100.0), (1200.0, 1290.0)]
 
 
 # ---------------------------------------------------------------- robustness
