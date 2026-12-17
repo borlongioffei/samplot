@@ -138,12 +138,9 @@ AXES, BROKEN AXIS, TEXT & LEGEND, FIGURE & EXPORT (tabs)
   the sizes differ.
 
 WATERFALL LABELS (Text & legend tab)
-  "Each label beside its curve" replaces the legend box: every visible curve
-  in the legend gets its label at the right of the graph, at the height of
-  the curve (its right end, top or bottom), without line sample or frame.
-  The labels follow the curves when they are separated or dragged.  X offset
-  from the right edge of the frame (negative: inside), Y offset from the
-  curve, in points; drag a label with the mouse to move them all.
+  "Each label beside its curve" replaces the legend box: each curve's label
+  inside the frame on the right, at the height of the curve; the labels
+  follow the curves.  Drag a label to move them all.
 
 Every change can be undone with Ctrl+Z.
 """
@@ -559,8 +556,7 @@ class App:
                        [F("title.size", "Size (pt)", "float", minv=1, width=5),
                         F("title.weight", "Weight", "choice", D.WEIGHTS, width=8)]]),
             ("Fonts", [[F("fonts.family", "Font", "font", width=22, span=3)],
-                       [Info("One font for the whole graph, $...$ math included; only "
-                             "the sizes differ.", wrap=W)],
+                       [Info("One font for everything, math included.", wrap=W)],
                        [F("xlabel.size", "X label (pt)", "float", minv=1, width=5),
                         F("ylabel.size", "Y label (pt)", "float", minv=1, width=5)],
                        [F("xaxis.labelsize", "X numbers", "float", minv=1, width=5),
@@ -574,16 +570,12 @@ class App:
                         [F("legend.title", "Title", "str", width=24, span=3)]]),
             ("Labels beside the curves (waterfall)", [
                 [F("legend.waterfall", "Each label beside its curve", "bool", span=3)],
-                [F("legend.waterfall_dx", "X offset (pt)", "float", width=5),
+                [F("legend.waterfall_dx", "X offset (pt)", "float", minv=0, width=5),
                  F("legend.waterfall_dy", "Y offset (pt)", "float", width=5)],
                 [F("legend.waterfall_level", "Height", "choice", D.WATERFALL_LEVEL,
                    width=20, span=3)],
                 [F("legend.color_by_line", "In the curve colour", "bool", span=3)],
-                [Info("Instead of the legend box, each curve's label is written at the "
-                      "right of the graph, at the height of the curve, and follows it when "
-                      "the curves are separated or moved.  X offset from the right edge of "
-                      "the frame (negative: inside), Y offset above the curve.  The labels "
-                      "can also be dragged with the mouse.", wrap=W)]]),
+                [Info("Drag a label to move them all.", wrap=W)]]),
             ("More", [[Btn("Fonts...", lambda: self.graph_dialog_open("Fonts")),
                        Btn("Legend...", lambda: self.graph_dialog_open("Legend"))],
                       [Btn("Title...", lambda: self.graph_dialog_open("Title"))]]),
@@ -2107,13 +2099,14 @@ class App:
 
     def _label_drag_motion(self, event):
         d = self._label_drag
-        d["dx"], d["dy"] = event.x - d["x0"], event.y - d["y0"]
+        k = 72.0 / self.fig.dpi
+        # not beyond the right edge of the frame
+        d["dx"], d["dy"] = min(event.x - d["x0"], d["ox"] / k), event.y - d["y0"]
         tr = Affine2D().translate(d["dx"], d["dy"])
         for a, orig in d["arts"]:
             a.set_transform(orig + tr)
         self.canvas.draw_idle()
-        k = 72.0 / self.fig.dpi
-        self.set_status(f"Labels: X offset {d['ox'] + d['dx'] * k:+.1f} pt, "
+        self.set_status(f"Labels: X offset {d['ox'] - d['dx'] * k:.1f} pt, "
                         f"Y offset {d['oy'] + d['dy'] * k:+.1f} pt")
 
     def _label_drag_end(self):
@@ -2125,18 +2118,8 @@ class App:
             self.canvas.draw_idle()
             return
         k = 72.0 / self.fig.dpi
-        # the labels end at the X offset when inside the frame, and start there
-        # when outside: keep the dragged label where it was dropped
-        t = d["label"]
-        new_dx = d["ox"] + d["dx"] * k
-        try:
-            bb, x1 = t.get_window_extent(), t.axes.bbox.x1
-            if 0.5 * (bb.x0 + bb.x1) > x1:            # mostly outside: starts there
-                new_dx = max(0.0, (bb.x0 - x1) * k)
-            else:                                     # inside: ends there
-                new_dx = min(-0.5, (bb.x1 - x1) * k)
-        except Exception:
-            pass
+        # the labels stay inside the frame: X offset from its right edge
+        new_dx = max(0.0, d["ox"] - d["dx"] * k)
         self.push_undo()
         L = self.project.settings["legend"]
         L["waterfall_dx"] = round(new_dx * 2) / 2

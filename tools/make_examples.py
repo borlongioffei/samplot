@@ -65,8 +65,7 @@ def main():
     S["yaxis"].update(show_labels=False, minor="none", margin=0.03)
     S["frame"].update(linewidth=0.8)
     # waterfall labels: each curve's label at the right, at the height of the curve
-    S["legend"].update(show=True, waterfall=True, waterfall_dx=4.0, waterfall_dy=0.0,
-                       color_by_line=True, size=7.5)
+    S["legend"].update(show=True, waterfall=True, color_by_line=True, size=7.5)
     S["export"].update(dpi=600, meta_title="samplot example figure (synthetic data)",
                        meta_author="samplot")
 

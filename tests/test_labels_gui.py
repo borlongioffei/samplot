@@ -68,15 +68,22 @@ def test_drag_the_labels(app):
     settle(app)
     L = app.project.settings["legend"]
     assert (L["waterfall_dx"], L["waterfall_dy"]) == (dx0, dy0)
-    # dragged inside the frame: the labels end at the X offset (negative)
+    # dragged to the left: further from the right edge
     t = app.result.labels[3]
     bb = t.get_window_extent()
     start = to_widget(app, 0.5 * (bb.x0 + bb.x1), 0.5 * (bb.y0 + bb.y1))
-    w = (bb.x1 - bb.x0) * app.cw.winfo_width() / app.fig.bbox.width
-    drag(app, start, [(-int(w) // 4 * j, 0) for j in range(1, 7)])
-    L = app.project.settings["legend"]
-    assert L["waterfall_dx"] < 0
-    assert app.result.labels[3].get_ha() == "right"
+    drag(app, start, [(-6 * j, 0) for j in range(1, 6)])
+    assert app.project.settings["legend"]["waterfall_dx"] > dx0
+    # dragged far to the right: they stop at the frame, inside
+    app.undo()
+    settle(app)
+    t = app.result.labels[3]
+    bb = t.get_window_extent()
+    start = to_widget(app, 0.5 * (bb.x0 + bb.x1), 0.5 * (bb.y0 + bb.y1))
+    drag(app, start, [(40 * j, 0) for j in range(1, 6)])
+    assert app.project.settings["legend"]["waterfall_dx"] == 0.0
+    for t in app.result.labels:
+        assert t.get_window_extent().x1 <= t.axes.bbox.x1 + 0.5
 
 
 def test_labels_follow_a_dragged_curve(app):

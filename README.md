@@ -100,7 +100,7 @@ Then bring the prepared XY data into samplot, and make them shine like gold. Dat
 - **Zoom without losing your ranges**: the From / To values of the Axes tab are the ranges of the figure. In the Axes tab the zoom lens of the toolbar sets them from the view; in every other tab zooming is only temporary (e.g. to look closely at a point before deleting it): the project and the export keep the ranges of the Axes tab, and the **Home** button always goes back to them.
 - **Broken axes**: up to 3 breaks on X and/or Y. For each break you give where it starts and where it ends: those values are left out, and the rest of the axis range (the one of the Axes tab, or automatic) is drawn in pieces. You set the piece widths (by range, equal or custom ratios) and the gap. The break marks can be a single or double slash, with their size, angle, line width and colour; you can also hide the inner frame lines and choose ticks on the inner sides. The axis labels stay centred on the whole graph.
 - Frame, grid; legend position (also outside the plot, or dragged with the mouse), columns, order, size, frame.
-- **Waterfall labels** (Text & legend tab, *Each label beside its curve*): instead of the legend box, every curve gets its label at the right of the graph, at the height of the curve, with no line sample and no frame. The labels keep their distance from the graph (X and Y offsets in points, set in the tab or by dragging a label with the mouse) and follow the curves, so when you change the separation they stay spaced exactly like the curves. Their height can be taken at the right end of each curve, at its top or at its bottom; they can be written in the curve colour.
+- **Waterfall labels** (Text & legend tab, *Each label beside its curve*): each curve's label inside the frame on the right, above the curve, with no line sample and no frame. They follow the curves when you change the separation. Offsets in points, or drag a label.
 - Toolbar zoom/pan; the zoomed range becomes the axis range.
 
 ![Broken axis tab](docs/screenshot_broken.png)
@@ -109,7 +109,7 @@ Then bring the prepared XY data into samplot, and make them shine like gold. Dat
 
 ![Text & legend tab: labels beside the curves](docs/screenshot_labels.png)
 
-<p align="center"><sub>Waterfall labels: each label beside its curve, at a fixed distance from the graph, in the same font as the whole figure. Change the separation and they stay spaced like the curves.</sub></p>
+<p align="center"><sub>Waterfall labels: each label beside its curve; they follow the separation.</sub></p>
 
 ## Working with CurveMole
 
@@ -242,7 +242,7 @@ samplot examples/pressure_series.sam    # open a project
 | Move a point | Move data points tab, Move (only Y / only X / free), then drag the dot |
 | Edit a table cell | double-click it in the table window (Enter: next row, Tab: next column) |
 | Move the legend | drag it with the mouse |
-| Move the waterfall labels | drag one of them: they all move, and the offsets are written in the Text & legend tab |
+| Move the waterfall labels | drag one of them (they all move) |
 | Zoom / pan | toolbar at the bottom left: in the Axes tab it sets the ranges, in the other tabs it is temporary |
 | Back to the ranges of the Axes tab | Home button of the toolbar |
 | Automatic ranges | Autoscale X / Y (Axes tab) or Ctrl+R |
@@ -307,7 +307,7 @@ linestyle = "--"
 
 `role` is `data`, `fit`, `band`, `background`, `component`, `masked` or `residual`. The record keeps everything samplot knows of the item: what it is in CurveMole, the fit state, the parameters with their standard errors and intervals, the derived quantities and, for the fit, its statistics. Projects of earlier versions still open.
 
-Also new in format 3: `[fonts]` has a single `family` for the whole graph (the per-text `family` keys and `fonts.mathtext` of older files are dropped when they are opened) and `math_italic`; `[legend]` has `waterfall`, `waterfall_dx`, `waterfall_dy` (points) and `waterfall_level` (`end`, `max`, `min`) for the labels beside the curves.
+Also new in format 3: `[fonts]` has a single `family` for the whole graph (the per-text `family` keys and `fonts.mathtext` of older files are dropped when they are opened) and `math_italic`; `[legend]` has `waterfall`, `waterfall_dx` (points from the right edge, inside), `waterfall_dy` (points above the curve) and `waterfall_level` (`end`, `max`, `min`) for the labels beside the curves.
 
 ## For developers
 

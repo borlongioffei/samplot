@@ -24,7 +24,9 @@ def limits(key):
     name = key.split(".")[-1]
     if key in ("legend.x", "legend.y"):            # custom legend position (axes fraction)
         return -2.0, 3.0
-    if name in ("waterfall_dx", "waterfall_dy"):  # waterfall labels, pt
+    if name == "waterfall_dx":                     # waterfall labels, pt (inside the frame)
+        return 0.0, 1000.0
+    if name == "waterfall_dy":
         return -1000.0, 1000.0
     if name in ("markersize",):
         return 0.0, 200.0

@@ -623,19 +623,19 @@ def _nearest_segment(v, segs):
 
 
 class CurveLabel(Text):
-    """Waterfall label: the legend label of a curve, written at the right side
-    of the graph at the height of the curve (its right end, top or bottom in
-    the visible range), shifted by a fixed distance in points: dx from the
-    right edge of the frame (negative: inside, the label ends there; positive:
-    outside, the label starts there), dy from the curve to the label centre.  The height is
-    found when the label is drawn, so it follows zoom, separation and offsets;
-    the label is hidden when that part of the curve is not in view."""
+    """Waterfall label: the legend label of a curve, written inside the frame
+    on the right, at the height of the curve (its right end, top or bottom in
+    the visible range).  It ends dx points before the right edge of the frame
+    and its centre is dy points above the curve; it is kept inside the frame.
+    The height is found when the label is drawn, so it follows zoom,
+    separation and offsets; the label is hidden when that part of the curve is
+    not in view."""
 
     def __init__(self, ax, x, y, text, level, dx, dy, **kw):
         tr = blended_transform_factory(ax.transAxes, ax.transData) + \
-            ScaledTranslation(dx / 72, dy / 72, ax.figure.dpi_scale_trans)
-        super().__init__(1.0, 0.0, text, transform=tr, ha="right" if dx < 0 else "left",
-                         va="center", clip_on=False, **kw)
+            ScaledTranslation(-max(0.0, dx) / 72, dy / 72, ax.figure.dpi_scale_trans)
+        super().__init__(1.0, 0.0, text, transform=tr, ha="right", va="center",
+                         clip_on=False, **kw)
         self._xy = (np.asarray(x, float), np.asarray(y, float))
         self._level = level
         self.samplot_yonly = True     # dragging the curve moves it only vertically
@@ -685,12 +685,32 @@ class CurveLabel(Text):
         except Exception:
             key = None
         if key is None or key != getattr(self, "_key", None):
-            self._key, self._v = key, self.anchor()
+            v = self.anchor()
+            self._key, self._v = key, (None if v is None else self._inside(v))
         v = self._v
         if v is None:
             return False
         self.set_y(v)
         return True
+
+    def _inside(self, v):
+        """Height that keeps the label inside the frame (top and bottom)."""
+        ax = self.axes
+        self.set_y(v)
+        try:
+            bb = Text.get_window_extent(self)
+            top, bottom = ax.bbox.y1 - 1, ax.bbox.y0 + 1
+            if bb.height >= top - bottom:
+                return v
+            shift = top - bb.y1 if bb.y1 > top else (bottom - bb.y0 if bb.y0 < bottom else 0.0)
+            if shift == 0.0:
+                return v
+            tr = ax.transData
+            px, py = tr.transform((ax.get_xlim()[0], v))
+            nv = float(tr.inverted().transform((px, py + shift))[1])
+            return nv if np.isfinite(nv) else v
+        except Exception:
+            return v
 
     def draw(self, renderer):
         if self._place():

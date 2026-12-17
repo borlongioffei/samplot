@@ -70,18 +70,18 @@ def test_labels_follow_the_separation():
     ax = t.axes
     bb = t.get_window_extent()
     y_curve = ax.transData.transform((0, t.anchor()))[1]
-    assert abs(bb.x0 - ax.bbox.x1 - 6.0 * 100 / 72) < 1.0     # default: 6 pt outside
-    assert abs(0.5 * (bb.y0 + bb.y1) - y_curve) < 1.0          # centred on the curve
+    assert abs(bb.x1 - (ax.bbox.x1 - 4.0 * 100 / 72)) < 1.0    # default: ends 4 pt inside
+    assert abs(0.5 * (bb.y0 + bb.y1) - y_curve - 7.0 * 100 / 72) < 1.0   # 7 pt above
 
 
 def test_offsets_level_and_alignment():
     p = waterfall()
     L = p.settings["legend"]
-    L.update(waterfall_dx=-5.0, waterfall_dy=12.0)
+    L.update(waterfall_dx=15.0, waterfall_dy=12.0)
     res = draw(p)
     t = res.labels[0]
     bb, ax = t.get_window_extent(), t.axes
-    assert t.get_ha() == "right" and abs(bb.x1 - (ax.bbox.x1 - 5 * 100 / 72)) < 1.0
+    assert t.get_ha() == "right" and abs(bb.x1 - (ax.bbox.x1 - 15 * 100 / 72)) < 1.0
     y_curve = ax.transData.transform((0, t.anchor()))[1]
     assert abs(0.5 * (bb.y0 + bb.y1) - y_curve - 12 * 100 / 72) < 1.0
     L["waterfall_level"] = "max"
@@ -90,6 +90,18 @@ def test_offsets_level_and_alignment():
     L["waterfall_level"] = "min"
     res = draw(p)
     assert np.allclose(anchors(res), [10 * i + 0.01 * i for i in range(4)], atol=0.01)
+
+
+def test_always_inside_the_frame():
+    p = waterfall()
+    L = p.settings["legend"]
+    for dx, dy in ((-50.0, 0.0), (0.0, 300.0), (4.0, -300.0)):
+        L.update(waterfall_dx=dx, waterfall_dy=dy)
+        res = draw(p)
+        for t in res.labels:
+            bb, ab = t.get_window_extent(), t.axes.bbox
+            assert ab.x0 <= bb.x0 and bb.x1 <= ab.x1 + 0.5
+            assert ab.y0 <= bb.y0 and bb.y1 <= ab.y1 + 0.5
 
 
 def test_hidden_out_of_view_and_colour():
@@ -164,7 +176,7 @@ def test_old_fonts_migrated(tmp_path):
 
 def test_saved_with_the_project(tmp_path):
     p = waterfall(2)
-    p.settings["legend"].update(waterfall_dx=-3.5, waterfall_dy=7.0, waterfall_level="max")
+    p.settings["legend"].update(waterfall_dx=3.5, waterfall_dy=-7.0, waterfall_level="max")
     p.settings["fonts"].update(family="Liberation Sans", math_italic=True)
     path = str(tmp_path / "w.sam")
     projectio.save_project(p, path)
@@ -172,7 +184,7 @@ def test_saved_with_the_project(tmp_path):
     assert not warnings
     L = q.settings["legend"]
     assert (L["waterfall"], L["waterfall_dx"], L["waterfall_dy"], L["waterfall_level"]) == \
-        (True, -3.5, 7.0, "max")
+        (True, 3.5, -7.0, "max")
     assert q.settings["fonts"]["family"] == "Liberation Sans" and q.settings["fonts"]["math_italic"]
 
 

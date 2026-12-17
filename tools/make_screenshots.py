@@ -531,8 +531,7 @@ def broken():
 def labels():
     open_example("pressure_series.sam")
     app.show_tab("Text & legend")
-    app.set_status("Waterfall labels: each label beside its curve, in the same font as the "
-                   "whole graph; drag one to move them all.")
+    app.set_status("Waterfall labels: inside the frame, they follow the curves.")
     save(grab_main(), "screenshot_labels.png")
 
 

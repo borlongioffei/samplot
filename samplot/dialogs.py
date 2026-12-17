@@ -137,9 +137,8 @@ def graph_pages():
             ]),
             ("Labels beside the curves (waterfall)", [
                 F("legend.waterfall", "Labels beside the curves", "bool"),
-                F("legend.waterfall_dx", "X offset (pt)", "float",
-                  hint="from the right edge; < 0 inside"),
-                F("legend.waterfall_dy", "Y offset (pt)", "float", hint="label centre above the curve"),
+                F("legend.waterfall_dx", "X offset (pt)", "float", minv=0, hint="from the right edge"),
+                F("legend.waterfall_dy", "Y offset (pt)", "float", hint="above the curve"),
                 F("legend.waterfall_level", "Height of the curve", "choice", D.WATERFALL_LEVEL),
             ]),
             ("Text", [

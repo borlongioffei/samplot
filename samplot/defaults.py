@@ -82,11 +82,11 @@ DEFAULT_SETTINGS = {
         "ncols": 1, "reverse": False, "markerscale": 1.0, "handlelength": 2.0,
         "labelspacing": 0.5, "borderpad": 0.4, "columnspacing": 2.0,
         # Waterfall labels: instead of the legend box, each curve's label is
-        # written at the right side of the graph, at the height of the curve
+        # written inside the frame on the right, at the height of the curve
         # (it follows the curve when the curves are separated or moved).
         "waterfall": False,
-        "waterfall_dx": 6.0,       # pt from the right edge of the frame (< 0: inside)
-        "waterfall_dy": 0.0,       # pt from the curve to the label centre (< 0: below)
+        "waterfall_dx": 4.0,       # pt between the label end and the right edge of the frame
+        "waterfall_dy": 7.0,       # pt from the curve to the label centre (< 0: below)
         "waterfall_level": "end",  # end | min | max: height of the curve used
     },
     "export": {

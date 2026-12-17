@@ -13,7 +13,7 @@
 - `.sam` format version 3: `id` / `parent` keys for nested datasets and a `curvemole` record per dataset; nothing of the import is lost on saving. Older projects still open.
 
 **Waterfall labels.**
-- Text & legend tab, *Each label beside its curve*: instead of the legend box, each visible curve has its label at the right of the graph, at the height of the curve (its right end, top or bottom), with no line sample and no frame. X / Y offsets in points (outside or inside the frame); the labels follow the curves when they are separated, dragged or zoomed, and can themselves be dragged with the mouse. Optionally in the curve colour.
+- Text & legend tab, *Each label beside its curve*: instead of the legend box, each curve's label inside the frame on the right, above the curve. The labels follow the curves (separation, dragging, zoom); X / Y offsets in points, or drag a label.
 - The example figures use them.
 
 **One font for the whole graph.**
