@@ -141,7 +141,7 @@ All the lines are 1 pt thick, as for every dataset loaded in samplot. Options: s
 
 ![Curves from CurveMole, with their functions nested](docs/screenshot_curvemole.png)
 
-- **A group moves as a whole.** The offsets and scale factor of a curve apply to everything nested under it, so separation, waterfall, normalisation, shifts and dragging with the mouse keep the fit on its data. A nested dataset can still have offsets of its own, which add to those of its curve: hold **Ctrl** while dragging to move only the line under the mouse.
+- **A group moves as a whole.** The offsets and scale factor of a curve apply to everything nested under it, so separation, waterfall, normalisation, shifts and dragging with the mouse keep the fit on its data. A nested dataset can still have offsets of its own, which add to those of its curve: hold **Ctrl** while dragging to move only the line under the mouse, or tick *Fit lines move on their own* in the Arrange tab to drag single functions (the default stays the whole group).
 - **Ticks.** Ticking or unticking a curve shows or hides its whole group; **Ctrl+click** on a tick changes only that line.
 - Unloading or cloning a curve unloads or clones it with its functions.
 - **Reload from CurveMole** (or *Reload from file*) reads the CurveMole project or export again, for example after a new fit, and updates the values of every curve and function, **keeping the styles chosen in samplot**. New functions are added; functions no longer in CurveMole are left as they are and listed.
@@ -247,7 +247,7 @@ samplot examples/pressure_series.sam    # open a project
 | Back to the ranges of the Axes tab | Home button of the toolbar |
 | Automatic ranges | Autoscale X / Y (Axes tab) or Ctrl+R |
 | Show / hide a dataset | click its ✓ in the list, or Space (a curve with nested functions: the whole group; Ctrl+click: only that line) |
-| Move a nested function on its own | Ctrl + drag it (without Ctrl the whole group moves) |
+| Move a single fit function | Ctrl + drag it (without Ctrl the whole group moves), or tick *Fit lines move on their own* (Arrange tab: then Ctrl + drag moves the group); arrow keys move the lines selected in the list |
 | Dataset properties | double-click in the list, or Enter |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 | Resize the side panel, list and graph | drag the dividers (remembered at the next start) |

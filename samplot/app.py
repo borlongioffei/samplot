@@ -64,7 +64,8 @@ LAYOUT_FILE = os.path.join(CONFIG_DIR, "layout.json")
 DM_TAB = "Dataset manager"
 
 LOCAL_DEFAULTS = dict(sep_y=100.0, sep_y_unit="pct", sep_x=0.0, sep_x_unit="abs",
-                      sep_keep=True, sep_reverse=False, add_x=0.0, add_y=0.0, mul_y=1.0)
+                      sep_keep=True, sep_reverse=False, add_x=0.0, add_y=0.0, mul_y=1.0,
+                      nested_alone=False)    # drag the lines of a group one by one
 
 GUIDE = """\
 THE WINDOW
@@ -81,7 +82,9 @@ CURVEMOLE (Data tab, or File > Import CurveMole project)
   import and what to draw.  In the list each curve keeps its fit, functions,
   confidence band, residuals and excluded points nested under it: they move
   and scale with it, each one with its own style.  Ticking a curve shows or
-  hides the whole group (Ctrl+click: only that line).  Reload from CurveMole
+  hides the whole group (Ctrl+click: only that line).  To move a single
+  function: Ctrl+drag it, or tick "Fit lines move on their own" (Arrange
+  tab); the arrow keys move the lines selected in the list.  Reload from CurveMole
   updates the values after a new fit, keeping the styles.
 
 DATASETS
@@ -479,8 +482,9 @@ class App:
                 [Custom(lambda p: radio_row(p, self.drag_var,
                                             [("off", "Off"), ("x", "X"), ("y", "Y"),
                                              ("xy", "X and Y")]), span=4)],
-                [Info("Click near a curve and drag it. Arrow keys move the "
-                      "selected curves by 1 pixel (Shift: 10).", wrap=W)]]),
+                [F("local.nested_alone", "Fit lines move on their own", "bool", span=4)],
+                [Info("Drag a curve: its fit follows (Ctrl+drag: the other way). Arrow "
+                      "keys: the selected lines, 1 pixel (Shift: 10).", wrap=W)]]),
             ("Separation of the selected curves", [
                 [F("local.sep_y", "Y step", "float", width=8),
                  F("local.sep_y_unit", "", "choice", D.SEP_UNITS, width=15)],
@@ -1819,15 +1823,37 @@ class App:
         if ds_id is None:
             return
         picked = self.project.get(ds_id)
-        if picked is not None and picked.parent and event.key not in ("control", "ctrl"):
-            ds_id = picked.parent          # a nested curve: the whole group moves (Ctrl: only it)
+        # By default a curve moves with everything nested under it (its fit and
+        # functions).  "Fit lines move on their own" (Arrange tab) moves only the
+        # line under the mouse; Ctrl does the other way round of the tick.
+        alone = bool(self.local.get("nested_alone")) != self._ctrl(event)
+        if picked is not None and picked.parent and not alone:
+            ds_id = picked.parent
         self.tree.selection_set(str(ds_id))
         self.tree.see(str(ds_id))
         ax = self._piece(event.x, event.y)
         x0, y0 = ax.transData.inverted().transform((event.x, event.y))
         self._drag = dict(id=ds_id, x0=x0, y0=y0, dx=0.0, dy=0.0, mode=mode, ax=ax,
-                          pi=self._piece_index(ax), arts=self._group_artists(ds_id))
+                          pi=self._piece_index(ax), alone=alone,
+                          arts=self._drag_artists(ds_id, alone))
         self.cw.configure(cursor="fleur")
+
+    @staticmethod
+    def _ctrl(event):
+        """Ctrl held during a mouse event (also when the canvas did not get the key)."""
+        if "ctrl" in (getattr(event, "modifiers", None) or ()):
+            return True
+        if event.key and ("control" in event.key or event.key.startswith("ctrl")):
+            return True
+        try:
+            return bool(int(event.guiEvent.state) & 0x0004)
+        except (AttributeError, TypeError, ValueError):
+            return False
+
+    def _drag_artists(self, ds_id, alone):
+        if not alone:
+            return self._group_artists(ds_id)
+        return [(a, a.get_transform()) for a in self.result.artists.get(ds_id, [])]
 
     def _group_artists(self, ds_id):
         """Artists of a dataset and of the datasets nested under it, with their
@@ -2084,7 +2110,7 @@ class App:
                 self.cw.configure(cursor="")
             else:
                 d["ax"] = ax
-                d["arts"] = self._group_artists(d["id"])
+                d["arts"] = self._drag_artists(d["id"], d.get("alone", False))
                 self._shift_artists(d["arts"], d["dx"], d["dy"])
         if self._pdrag is not None or self._drag:
             self.canvas.draw_idle()
@@ -2196,7 +2222,17 @@ class App:
             return
         ds = self.project.get(d["id"])
         self.push_undo()
+        ox, oy = float(ds.style["x_offset"]), float(ds.style["y_offset"])
         self._add_offset(ds, d["dx"], d["dy"])
+        kids = self.project.children(ds.id) if d.get("alone") else []
+        if kids:              # a curve moved on its own: the lines nested under it stay
+            ddx, ddy = float(ds.style["x_offset"]) - ox, float(ds.style["y_offset"]) - oy
+            ys = float(ds.style["y_scale"])
+            for k in kids:
+                st = k.style
+                st["x_offset"] = float(f"{float(st['x_offset']) - ddx:.10g}")
+                if ys != 0 and np.isfinite(ys):
+                    st["y_offset"] = float(f"{float(st['y_offset']) - ddy / ys:.10g}")
         self.changed()
         self.set_status(f"'{ds.label}' moved: X offset {ds.style['x_offset']:.6g}, "
                         f"Y offset {ds.style['y_offset']:.6g}  (Ctrl+Z to undo)")

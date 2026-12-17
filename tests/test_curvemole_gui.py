@@ -4,6 +4,7 @@ dragging a group, saving and reloading.  Needs a display (xvfb-run)."""
 import os
 import time
 
+import numpy as np
 import pytest
 
 tk = pytest.importorskip("tkinter")
@@ -127,3 +128,70 @@ def test_saved_and_reloaded(app, tmp_path):
     settle(app)
     kid = app.project.children(tops[0].id)[2]
     assert kid.style["color"] == "#ff00ff" and len(app.project.datasets) == n
+
+
+def drag_line(app, ds, dy_px, ctrl=False):
+    """Drag the curve of ds vertically from one of its points."""
+    x, y = ds.plot_x(), ds.plot_y()
+    ok = np.flatnonzero(np.isfinite(x) & np.isfinite(y))
+    k = ok[len(ok) // 3]
+    X, Y = app.result.ax.transData.transform((x[k], y[k]))
+    r = app.fig.bbox.width / app.cw.winfo_width()
+    tx, ty = int(round(X / r)), int(round(app.cw.winfo_height() - Y / r))
+    state = 4 if ctrl else 0                            # 4 = Control held
+    app.cw.event_generate("<Motion>", x=tx, y=ty)
+    app.cw.event_generate("<ButtonPress-1>", x=tx, y=ty, state=state)
+    for j in range(1, 5):
+        app.cw.event_generate("<B1-Motion>", x=tx, y=ty - dy_px * j // 4, state=state | 0x100)
+        settle(app, 1)
+    app.cw.event_generate("<ButtonRelease-1>", x=tx, y=ty - dy_px, state=state | 0x100)
+    settle(app)
+
+
+def test_single_functions_move_on_their_own(app):
+    tops = imported(app)
+    curve = app.project.get(tops[1].id)
+    comp = [k for k in app.project.children(curve.id)
+            if k.meta["curvemole"]["role"] == "component"][1]
+    comp.style["y_offset"] = -150.0                    # apart from the other lines
+    app.changed()
+    app.drag_var.set("y")
+    settle(app)
+
+    def offsets():
+        return (app.project.get(curve.id).style["y_offset"],
+                app.project.get(comp.id).style["y_offset"])
+
+    c0, f0 = offsets()
+    drag_line(app, app.project.get(comp.id), 30)        # default: the whole group
+    c1, f1 = offsets()
+    assert c1 > c0 and f1 == f0
+    app.undo()
+    settle(app)
+    drag_line(app, app.project.get(comp.id), 30, ctrl=True)   # Ctrl: only the function
+    c1, f1 = offsets()
+    assert c1 == c0 and f1 > f0
+    app.undo()
+    settle(app)
+    app.local["nested_alone"] = True                    # the tick of the Arrange tab
+    drag_line(app, app.project.get(comp.id), 30)
+    c1, f1 = offsets()
+    assert c1 == c0 and f1 > f0
+    app.undo()
+    settle(app)
+    drag_line(app, app.project.get(comp.id), 30, ctrl=True)   # Ctrl: the group again
+    c1, f1 = offsets()
+    assert c1 > c0 and f1 == f0
+    app.undo()
+    settle(app)
+    # the curve itself on its own: the lines nested under it stay where they are
+    kids = app.project.children(curve.id)
+    for d in app.project.datasets:                     # only that curve under the mouse
+        d.style["visible"] = d.id == curve.id
+    app.changed()
+    settle(app)
+    before = {k.id: app.project.get(k.id).plot_y().copy() for k in kids}
+    drag_line(app, app.project.get(curve.id), 30)
+    assert app.project.get(curve.id).style["y_offset"] > c0
+    for k in kids:
+        assert np.allclose(app.project.get(k.id).plot_y(), before[k.id], equal_nan=True)
