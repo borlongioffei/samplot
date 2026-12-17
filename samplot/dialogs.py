@@ -18,7 +18,7 @@ def _text_group(sec, title, with_text=True, extra=()):
         fields.append(F(f"{sec}.text", "Text", "str", width=34))
     fields += [
         F(f"{sec}.size", "Size (pt)", "float", minv=1),
-        F(f"{sec}.weight", "Weight", "choice", D.WEIGHTS),
+        F(f"{sec}.bold", "Bold", "bool"),
         F(f"{sec}.style", "Style", "choice", D.FONT_STYLES),
         F(f"{sec}.color", "Colour", "color"),
     ]
@@ -48,6 +48,7 @@ def _axis_page(a, name):
         ("Tick labels (numbers)", [
             F(f"{a}.show_labels", "Show numbers", "bool"),
             F(f"{a}.labelsize", "Size (pt)", "float", minv=1),
+            F(f"{a}.bold", "Bold", "bool"),
             F(f"{a}.labelcolor", "Colour", "color"),
             F(f"{a}.format", "Format", "choice", D.TICK_FORMAT),
             F(f"{a}.decimals", "Decimals (fixed format)", "int", minv=0, maxv=12),
@@ -89,6 +90,14 @@ def graph_pages():
                 F("yaxis.labelsize", "Y tick numbers", "float", minv=1),
                 F("legend.size", "Legend", "float", minv=1),
                 F("legend.title_size", "Legend title", "float", minv=1),
+            ]),
+            ("Bold", [
+                F("title.bold", "Title", "bool"),
+                F("xlabel.bold", "X axis label", "bool"),
+                F("ylabel.bold", "Y axis label", "bool"),
+                F("xaxis.bold", "X tick numbers", "bool"),
+                F("yaxis.bold", "Y tick numbers", "bool"),
+                F("legend.bold", "Legend and labels", "bool"),
             ]),
         ]),
         ("Title", 1, [
@@ -143,6 +152,7 @@ def graph_pages():
             ]),
             ("Text", [
                 F("legend.size", "Size (pt)", "float", minv=1),
+                F("legend.bold", "Bold", "bool"),
                 F("legend.title_size", "Title size (pt)", "float", minv=1),
                 F("legend.textcolor", "Text colour", "color"),
                 F("legend.color_by_line", "Text in curve colour", "bool"),

@@ -187,7 +187,8 @@ def migrate_settings(settings):
 
     - 0.5 and older: a font family for each text and a separate font set for
       math text.  Now one font is used for the whole graph: these keys are
-      dropped (with a note if a text had a font of its own).
+      dropped (with a note if a text had a font of its own).  The weight of
+      title and axis labels becomes "bold" (true / false).
     - 0.4 and older: a broken axis was given as 2 or 3 pieces (x_n, x1_min,
       x1_max, ...).  They become the axis range plus the breaks between the
       pieces."""
@@ -206,6 +207,13 @@ def migrate_settings(settings):
     if own:
         notes.append(f"one font is now used for the whole graph ({glob or 'default'}): "
                      f"the fonts of single texts ({', '.join(sorted(own))}) are not used")
+    for sec in ("title", "xlabel", "ylabel"):          # weight (choice) -> bold (tick)
+        part = settings.get(sec)
+        if isinstance(part, dict) and "weight" in part:
+            w = part.pop("weight")
+            part.setdefault("bold", isinstance(w, str) and w.strip().lower() in
+                            ("bold", "semibold", "demibold", "heavy", "black", "extra bold",
+                             "ultrabold"))
     B = settings.get("broken")
     if not isinstance(B, dict):
         return notes

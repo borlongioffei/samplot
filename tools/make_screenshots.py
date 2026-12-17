@@ -531,6 +531,8 @@ def broken():
 def labels():
     open_example("pressure_series.sam")
     app.show_tab("Text & legend")
+    settle()
+    app.tabs.scroll.canvas.yview_moveto(0.42)      # down to the labels and the bold ticks
     app.set_status("Waterfall labels: inside the frame, they follow the curves.")
     save(grab_main(), "screenshot_labels.png")
 

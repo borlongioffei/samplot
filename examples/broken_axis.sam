@@ -12,7 +12,7 @@
 [samplot]
 format_version = 3
 program_version = "0.6.0"
-saved = "2026-12-17 14:01:45"
+saved = "2026-12-17 14:33:50"
 
 [figure]
 width_cm = 8.5
@@ -34,7 +34,7 @@ unicode_minus = true
 [title]
 text = ""
 size = 14.0
-weight = "normal"
+bold = false
 style = "normal"
 color = "black"
 loc = "center"
@@ -43,7 +43,7 @@ pad = 6.0
 [xlabel]
 text = "Raman shift (cm$^{-1}$)"
 size = 9.0
-weight = "normal"
+bold = false
 style = "normal"
 color = "black"
 pad = 2.0
@@ -51,7 +51,7 @@ pad = 2.0
 [ylabel]
 text = "Intensity (arb. units)"
 size = 9.0
-weight = "normal"
+bold = false
 style = "normal"
 color = "black"
 pad = 4.0
@@ -76,6 +76,7 @@ mirror = true
 show_labels = true
 format = "auto"
 decimals = 1
+bold = false
 
 [yaxis]
 min = null
@@ -97,6 +98,7 @@ mirror = true
 show_labels = false
 format = "auto"
 decimals = 1
+bold = false
 
 [frame]
 linewidth = 0.8
@@ -121,6 +123,7 @@ loc = "best"
 x = 0.7
 y = 0.7
 size = 7.5
+bold = false
 textcolor = "black"
 color_by_line = true
 title = ""

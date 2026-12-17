@@ -55,6 +55,37 @@ class RenderResult:
         return None
 
 
+def _fix_math_xheight():
+    """matplotlib older than 3.10 reads the x-height of the fonts that have a
+    PCLT table (Arial, Times New Roman, ...) about twice too large, so that
+    superscripts such as cm$^{-1}$ are drawn far too high.  Measure the
+    letter x instead, as matplotlib does for the other fonts (and as newer
+    versions do for all): the exponent then sits where LaTeX puts it."""
+    try:
+        import inspect
+        from matplotlib import _mathtext as mt
+        cls = mt.TruetypeFonts
+        if getattr(cls, "_samplot_xheight", False):
+            return
+        try:
+            old = "pclt" in inspect.getsource(cls.get_xheight)
+        except (OSError, TypeError):
+            old = MPL_VERSION < (3, 10)
+        if not old:
+            return
+
+        def get_xheight(self, fontname, fontsize, dpi):
+            return self.get_metrics(fontname, matplotlib.rcParams["mathtext.default"], "x",
+                                    fontsize, dpi).iceberg
+
+        cls.get_xheight = get_xheight
+        cls._samplot_xheight = True
+    except Exception:                  # private matplotlib API: never fatal
+        pass
+
+
+_fix_math_xheight()
+
 # Fonts with the same letter widths, used when the chosen one is not installed
 # (e.g. Arial on Linux: Liberation Sans / Arimo).
 FONT_TWINS = {
@@ -154,8 +185,20 @@ def _guard(res, text, where):
 
 
 def text_kw(sec):
-    return dict(fontsize=sec["size"], fontweight=sec["weight"],
+    return dict(fontsize=sec["size"], fontweight=_weight(sec),
                 fontstyle=sec["style"], color=sec["color"])
+
+
+def _weight(sec):
+    return "bold" if sec.get("bold") else "normal"
+
+
+def _text(s, sec):
+    """Text of a bold element: \\mathrm{...} in its math becomes bold too (the
+    rest of the math already follows the weight of the text)."""
+    if sec.get("bold") and isinstance(s, str) and "\\mathrm{" in s:
+        return s.replace("\\mathrm{", "\\mathbf{")
+    return s
 
 
 class SafeMultipleLocator(ticker.MultipleLocator):
@@ -426,6 +469,11 @@ def _setup_ticks(ax, which, A, settings, low_outer, high_outer, inner_ticks):
             lambda v, p: _minus(f"{v:g}", settings)))
     axis.get_offset_text().set_fontsize(A["labelsize"])
     axis.get_offset_text().set_color(A["labelcolor"])
+    w = _weight(A)                  # tick numbers: the ticks made later copy the first one
+    axis.get_offset_text().set_fontweight(w)
+    for t in axis.get_major_ticks() + axis.get_minor_ticks():
+        t.label1.set_fontweight(w)
+        t.label2.set_fontweight(w)
 
     ax.tick_params(axis=which, which="both", direction=A["direction"],
                    color=A["tickcolor"], labelcolor=A["labelcolor"],
@@ -741,8 +789,8 @@ def _curve_labels(res, settings, items, column):
             if probe.anchor(ax) is not None:
                 host = ax
                 break
-        t = CurveLabel(host, x, y, lab, level, dx, dy, color=color,
-                       fontsize=float(L["size"]), zorder=40, **kw)
+        t = CurveLabel(host, x, y, _text(lab, L), level, dx, dy, color=color,
+                       fontsize=float(L["size"]), fontweight=_weight(L), zorder=40, **kw)
         host.add_artist(t)
         res.labels.append(t)
         res.artists.setdefault(ds.id, []).append(t)
@@ -757,8 +805,8 @@ def _legend(ax, settings, entries, anchor=None):
     if L["reverse"]:
         entries = entries[::-1]
     handles = [h for h, _ in entries]
-    labels = [lab for _, lab in entries]
-    prop = {"size": L["size"]}
+    labels = [_text(lab, L) for _, lab in entries]
+    prop = {"size": L["size"], "weight": _weight(L)}
     kw = dict(prop=prop, frameon=bool(L["frame"]), fancybox=bool(L["fancybox"]),
               shadow=bool(L["shadow"]), framealpha=float(L["framealpha"]),
               facecolor=L["facecolor"], edgecolor=L["edgecolor"],
@@ -787,6 +835,7 @@ def _legend(ax, settings, entries, anchor=None):
     for t in list(leg.get_texts()) + [leg.get_title()]:
         if not math_ok(t.get_text()):
             t.set_parse_math(False)
+    leg.get_title().set_fontweight(_weight(L))
     leg.set_zorder(40)
     return leg
 
@@ -921,9 +970,9 @@ def render(project, fig, highlight=()):
     # Axis labels: on the bottom-left / top-left piece, centred on the whole grid
     XL, YL = S["xlabel"], S["ylabel"]
     bl, tl = pieces[nrows - 1][0], pieces[0][0]
-    bl.set_xlabel(XL["text"], labelpad=XL["pad"], **text_kw(XL),
+    bl.set_xlabel(_text(XL["text"], XL), labelpad=XL["pad"], **text_kw(XL),
                   **_guard(res, XL["text"], "the X label"))
-    tl.set_ylabel(YL["text"], labelpad=YL["pad"], **text_kw(YL),
+    tl.set_ylabel(_text(YL["text"], YL), labelpad=YL["pad"], **text_kw(YL),
                   **_guard(res, YL["text"], "the Y label"))
     if broken:
         bl.xaxis.label.set_transform(blended_transform_factory(main.transAxes, IdentityTransform()))
@@ -936,7 +985,7 @@ def render(project, fig, highlight=()):
 
     T = S["title"]
     if T["text"]:
-        main.set_title(T["text"], loc=T["loc"], pad=T["pad"], **text_kw(T),
+        main.set_title(_text(T["text"], T), loc=T["loc"], pad=T["pad"], **text_kw(T),
                        **_guard(res, T["text"], "the title"))
 
     host = main

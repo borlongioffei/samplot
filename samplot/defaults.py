@@ -40,15 +40,15 @@ DEFAULT_SETTINGS = {
         "unicode_minus": True,
     },
     "title": {
-        "text": "", "size": 14.0, "weight": "normal",
+        "text": "", "size": 14.0, "bold": False,
         "style": "normal", "color": "black", "loc": "center", "pad": 6.0,
     },
     "xlabel": {
-        "text": "x", "size": 12.0, "weight": "normal",
+        "text": "x", "size": 12.0, "bold": False,
         "style": "normal", "color": "black", "pad": 4.0,
     },
     "ylabel": {
-        "text": "y", "size": 12.0, "weight": "normal",
+        "text": "y", "size": 12.0, "bold": False,
         "style": "normal", "color": "black", "pad": 4.0,
     },
     "xaxis": {
@@ -57,6 +57,7 @@ DEFAULT_SETTINGS = {
         "direction": "in", "labelsize": 10.0, "tickcolor": "black", "labelcolor": "black",
         "major_length": 5.0, "major_width": 1.0, "minor_length": 2.5, "minor_width": 0.8,
         "mirror": True, "show_labels": True, "format": "auto", "decimals": 1,
+        "bold": False,             # tick numbers in bold
     },
     "yaxis": {
         "min": None, "max": None, "scale": "linear", "invert": False,
@@ -64,6 +65,7 @@ DEFAULT_SETTINGS = {
         "direction": "in", "labelsize": 10.0, "tickcolor": "black", "labelcolor": "black",
         "major_length": 5.0, "major_width": 1.0, "minor_length": 2.5, "minor_width": 0.8,
         "mirror": True, "show_labels": True, "format": "auto", "decimals": 1,
+        "bold": False,
     },
     "frame": {
         "linewidth": 1.0, "color": "black",
@@ -75,7 +77,7 @@ DEFAULT_SETTINGS = {
     },
     "legend": {
         "show": True, "loc": "best", "x": 0.70, "y": 0.70,
-        "size": 10.0, "textcolor": "black", "color_by_line": False,
+        "size": 10.0, "bold": False, "textcolor": "black", "color_by_line": False,
         "title": "", "title_size": 10.0,
         "frame": True, "fancybox": True, "shadow": False, "framealpha": 0.8,
         "facecolor": "white", "edgecolor": "#cccccc",
@@ -181,9 +183,6 @@ MARKERS = [("o", "circle"), ("s", "square"), ("^", "triangle up"),
 MARKER_FILL = [("full", "filled"), ("none", "hollow")]
 
 STEP_WHERE = [("pre", "pre"), ("mid", "mid"), ("post", "post")]
-
-WEIGHTS = [("normal", "normal"), ("light", "light"), ("semibold", "semibold"),
-           ("bold", "bold"), ("heavy", "heavy")]
 
 FONT_STYLES = [("normal", "normal"), ("italic", "italic"), ("oblique", "oblique")]
 

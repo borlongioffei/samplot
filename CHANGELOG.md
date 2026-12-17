@@ -19,6 +19,8 @@
 **One font for the whole graph.**
 - The font family (default **Arial**; Liberation Sans / Arimo, with the same letter widths, where Arial is not installed) is used for every text of the graph, `$...$` math text included: math letters are upright like the text (option: italic), symbols missing from the font come from STIX. Only the sizes differ.
 - The per-text font families and the separate math font set are gone; older projects and styles open with a note if a text had a font of its own.
+- **Bold** tick for each kind of text: title, X / Y label, X / Y tick numbers, legend (and labels beside the curves); math in the text is bold too. It replaces the weight list.
+- Exponents such as `cm$^{-1}$` sit where LaTeX puts them, also with Arial (matplotlib before 3.10 raised them about twice too high with fonts that carry a PCLT table, such as Arial and Times New Roman).
 
 ## 0.5.0 - 2026-12-17
 

@@ -206,3 +206,75 @@ def test_labels_with_bad_values(bad):
                             style=ds.style, ds_id=ds.id)
     res = draw(p)
     assert res.labels[0].anchor() is None and res.labels[1].anchor() is not None
+
+
+def _font_with_pclt(tmp_path):
+    """Liberation Sans with a PCLT table, as Arial and Times New Roman have."""
+    ttlib = pytest.importorskip("fontTools.ttLib")
+    import struct
+    src = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+    if not os.path.exists(src):
+        pytest.skip("Liberation Sans not installed")
+    f = ttlib.TTFont(src)
+    t = ttlib.newTable("PCLT")
+    t.data = struct.pack(">IIHHHHHH16s8s6sbbBB", 0x00010000, 0, 1139, 1062, 0, 4, 1467, 0,
+                         b"PCLTTest        ", b"\xff" * 7 + b"\xfe", b"PCLTST", 0, 0, 0, 0)
+    f["PCLT"] = t
+    for rec in f["name"].names:
+        if rec.nameID in (1, 4, 16):
+            rec.string = "Samplot Pclt Test"
+    path = str(tmp_path / "pclt.ttf")
+    f.save(path)
+    from matplotlib import font_manager
+    font_manager.fontManager.addfont(path)
+    return "Samplot Pclt Test"
+
+
+@pytest.mark.parametrize("pclt", [False, True])
+def test_superscript_where_latex_puts_it(tmp_path, pclt):
+    """cm$^{-1}$: the exponent is raised about 0.37 em, as in LaTeX, also with
+    fonts that have a PCLT table (Arial): older matplotlib put it twice as high."""
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.mathtext import MathTextParser
+    fam = _font_with_pclt(tmp_path) if pclt else render.resolve_font("Arial")[0]
+    p = Project()
+    p.settings["fonts"]["family"] = fam
+    render.apply_rc(p.settings)
+    g = MathTextParser("path").parse(r"cm$^{-1}$", dpi=72,
+                                     prop=FontProperties(family=fam, size=12)).glyphs
+    shift = (g[2][-1] - g[0][-1]) / 12.0
+    assert 0.3 < shift < 0.45
+
+
+def test_bold_categories():
+    p = waterfall(3)
+    S = p.settings
+    S["title"]["text"] = "T"
+    S["xlabel"]["text"] = "Values (cm$^{-1}$)"
+    for sec in ("title", "xlabel", "ylabel", "xaxis", "yaxis"):
+        S[sec]["bold"] = True
+    res = draw(p)
+    ax = res.ax
+    assert ax.title.get_fontweight() in ("bold", 700)
+    assert ax.xaxis.label.get_fontweight() in ("bold", 700)
+    ax.set_xlim(-500, 500)                     # more ticks: they are bold too
+    ax.figure.canvas.draw()
+    labels = [t for t in ax.get_xticklabels() + ax.get_yticklabels() if t.get_text()]
+    assert len(labels) > 5 and all(t.get_fontweight() in ("bold", 700) for t in labels)
+    assert all(t.get_fontweight() in ("normal", 400) for t in res.labels)
+    S["legend"]["bold"] = True
+    res = draw(p)
+    assert all(t.get_fontweight() in ("bold", 700) for t in res.labels)
+    S["legend"]["waterfall"] = False
+    res = draw(p)
+    assert all(t.get_fontweight() in ("bold", 700) for t in res.legend.get_texts())
+    S["xaxis"]["bold"] = False
+    res = draw(p)
+    assert all(t.get_fontweight() in ("normal", 400) for t in res.ax.get_xticklabels())
+
+
+def test_old_weight_becomes_bold():
+    S = {"title": {"weight": "bold"}, "xlabel": {"weight": "normal"},
+         "ylabel": {"weight": "semibold"}}
+    projectio.migrate_settings(S)
+    assert S == {"title": {"bold": True}, "xlabel": {"bold": False}, "ylabel": {"bold": True}}

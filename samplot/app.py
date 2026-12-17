@@ -135,7 +135,7 @@ AXES, BROKEN AXIS, TEXT & LEGEND, FIGURE & EXPORT (tabs)
   PDF / SVG / EPS / PNG.  The Graph menu opens dialogs with every setting.
   Math text: $\\Delta\\nu$ (cm$^{-1}$), $P$ (GPa), $\\mathrm{H_2O}$.
   One font for the whole graph (Arial by default), math text included: only
-  the sizes differ.
+  the sizes differ; each kind of text can be set in bold.
 
 WATERFALL LABELS (Text & legend tab)
   "Each label beside its curve" replaces the legend box: each curve's label
@@ -554,19 +554,24 @@ class App:
         T.add_tab("Text & legend", [
             ("Title", [[F("title.text", "Text", "str", width=24, span=3)],
                        [F("title.size", "Size (pt)", "float", minv=1, width=5),
-                        F("title.weight", "Weight", "choice", D.WEIGHTS, width=8)]]),
+                        F("title.bold", "Bold", "bool")]]),
             ("Fonts", [[F("fonts.family", "Font", "font", width=22, span=3)],
                        [Info("One font for everything, math included.", wrap=W)],
                        [F("xlabel.size", "X label (pt)", "float", minv=1, width=5),
-                        F("ylabel.size", "Y label (pt)", "float", minv=1, width=5)],
+                        F("xlabel.bold", "Bold", "bool")],
+                       [F("ylabel.size", "Y label (pt)", "float", minv=1, width=5),
+                        F("ylabel.bold", "Bold", "bool")],
                        [F("xaxis.labelsize", "X numbers", "float", minv=1, width=5),
-                        F("yaxis.labelsize", "Y numbers", "float", minv=1, width=5)]]),
+                        F("xaxis.bold", "Bold", "bool")],
+                       [F("yaxis.labelsize", "Y numbers", "float", minv=1, width=5),
+                        F("yaxis.bold", "Bold", "bool")]]),
             ("Legend", [[F("legend.show", "Show legend", "bool"),
                          F("legend.loc", "Position", "choice", D.LEGEND_LOC, width=12)],
                         [F("legend.size", "Size (pt)", "float", minv=1, width=5),
-                         F("legend.ncols", "Columns", "int", minv=1, width=5)],
-                        [F("legend.frame", "Frame", "bool"),
-                         F("legend.reverse", "Reverse order", "bool")],
+                         F("legend.bold", "Bold", "bool")],
+                        [F("legend.ncols", "Columns", "int", minv=1, width=5),
+                         F("legend.frame", "Frame", "bool")],
+                        [F("legend.reverse", "Reverse order", "bool")],
                         [F("legend.title", "Title", "str", width=24, span=3)]]),
             ("Labels beside the curves (waterfall)", [
                 [F("legend.waterfall", "Each label beside its curve", "bool", span=3)],
