@@ -589,7 +589,7 @@ def items(curve):
                 lab = f"{lab} ({k.function})"
             out.append((f"component:{k.id}", "component", k, lab, not k.operand))
     if np.count_nonzero(curve.masked):
-        out.append(("masked", "masked", None, "Excluded from fit", True))
+        out.append(("masked", "masked", None, "Excluded from fit", False))
     if "residual" in curve.obs:
         out.append(("residual", "residual", None, "Residual (data - fit)", False))
     return out
@@ -647,12 +647,14 @@ def build(bundle, curve, key, options, multi=False, data_color=None, comp_index=
         cols = [o[k] for k in names] + [masked.astype(float)]
         names.append("masked")
         ecol = names.index("sigma_y") if "sigma_y" in names else -1
-        style.update(label=curve.name, kind="scatter", marker="o", markersize=3.5,
-                     color=data_color, show_errors=False, zorder=2.0)
+        style.update(label=curve.name, kind="line", linewidth=1.0, color=data_color,
+                     show_errors=False, zorder=2.0)
         exc = np.flatnonzero(masked) if opts["hide_masked"] else ()
         return _ds(cols, names, names.index("y"), style, meta, ecol, exc)
     if role == "masked":
         sel = np.flatnonzero(masked)
+        # isolated points: crosses (a line would join them across the curve);
+        # imported but not drawn at first
         style.update(label=prefix + "Excluded from fit", kind="scatter", marker="x",
                      markersize=5.0, color=MASKED_COLOR, zorder=2.1)
         return _ds([x[sel], o["y"][sel]], ["x", "y"], 1, style, meta)
@@ -661,9 +663,8 @@ def build(bundle, curve, key, options, multi=False, data_color=None, comp_index=
         if "standardized_residual" in o:
             cols.append(o["standardized_residual"])
             names.append("standardized_residual")
-        style.update(label=prefix + "Residual (data - fit)", kind="line+markers", marker=".",
-                     markersize=3.0, linewidth=0.8, color=RESIDUAL_COLOR, in_legend=False,
-                     zorder=2.0)
+        style.update(label=prefix + "Residual (data - fit)", kind="line", linewidth=1.0,
+                     color=RESIDUAL_COLOR, in_legend=False, zorder=2.0)
         return _ds(cols, names, 1, style, meta, excluded=np.flatnonzero(masked))
     if role in ("fit", "band", "background"):
         if grid is not None:
@@ -684,7 +685,7 @@ def build(bundle, curve, key, options, multi=False, data_color=None, comp_index=
                     names.append(nm)
                     cols.append(v)
             style.update(label=prefix + curve.model_label(), kind="line", color=FIT_COLOR,
-                         linewidth=1.5, zorder=3.0)
+                         linewidth=1.0, zorder=3.0)
             return _ds(cols, names, 1, style, meta)
         if role == "band":
             half = (hi - lo) / 2
@@ -695,7 +696,7 @@ def build(bundle, curve, key, options, multi=False, data_color=None, comp_index=
             return _ds([sx, mid, half, lo, hi], ["x", "center", "half_width", "model_y_lower",
                                                  "model_y_upper"], 1, style, meta, ecol=2)
         style.update(label=prefix + "Background", kind="line", color=BACKGROUND_COLOR,
-                     linestyle=":", linewidth=1.2, zorder=2.5)
+                     linestyle=":", linewidth=1.0, zorder=2.5)
         return _ds([sx, bg], ["x", "background"], 1, style, meta)
     # a function of the model
     if grid is not None and comp.grid_display is not None and np.isfinite(comp.grid_display).any():
@@ -708,7 +709,7 @@ def build(bundle, curve, key, options, multi=False, data_color=None, comp_index=
     else:
         color, ls = COMPONENT_COLORS[comp_index % len(COMPONENT_COLORS)], "--"
     style.update(label=prefix + label, kind="line", color=color, linestyle=ls,
-                 linewidth=1.2, zorder=2.5, visible=not comp.operand,
+                 linewidth=1.0, zorder=2.5, visible=not comp.operand,
                  in_legend=not comp.operand)
     return _ds([sx, disp, val], ["x", "display_value", "value"], 1, style, meta)
 

@@ -9,6 +9,7 @@
 - The *CurveMole* box shows where the selected dataset comes from and the parameters of the selected function.
 - **Reload from CurveMole** updates values after a new fit, keeping the styles chosen in samplot.
 - New plot type **Band** (y ± error as a filled band), used for confidence bands.
+- Every dataset, loaded or imported from CurveMole, starts as a 1 pt line (no dots, no line + dots): data, fit, functions and residuals alike. The points excluded from the fit are imported as × but not drawn at first.
 - Example: `examples/curvemole/raman_fits.zip` and `raman_fits.fitproj` (written by CurveMole 1.6.0).
 - `.sam` format version 3: `id` / `parent` keys for nested datasets and a `curvemole` record per dataset; nothing of the import is lost on saving. Older projects still open.
 

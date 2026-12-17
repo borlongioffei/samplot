@@ -72,8 +72,8 @@ class CurveMoleDialog(tk.Toplevel):
         for key, text in (("dense", "Smooth model curves (CurveMole's dense model grid)"),
                           ("colours", "Colours of the curves as in CurveMole"),
                           ("labels", "Axis labels from CurveMole"),
-                          ("hide_masked", "Points excluded from the fit: hidden in the data, "
-                                          "drawn apart as \u00d7")):
+                          ("hide_masked", "Points excluded from the fit: left out of the "
+                                          "data line")):
             cb = ttk.Checkbutton(opts, text=text, variable=self.opt[key])
             cb.pack(anchor="w")
             if key == "dense" and not b.has_grid:

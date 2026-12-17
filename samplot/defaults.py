@@ -130,7 +130,7 @@ DEFAULT_STYLE = {
     "kind": "line",            # line | scatter | line+markers | steps | sticks | area | band
     "color": None,             # None -> taken from PALETTE when loaded
     "alpha": 1.0,
-    "linestyle": "-", "linewidth": 1.5,
+    "linestyle": "-", "linewidth": 1.0,     # every new dataset: a thin line
     "marker": "o", "markersize": 4.0, "marker_fill": "full",
     "markeredgewidth": 1.0, "markevery": 1,
     "step_where": "mid",

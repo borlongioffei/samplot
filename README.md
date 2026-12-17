@@ -127,15 +127,15 @@ samplot reads CurveMole's export format, schema 3 (CurveMole 1.6 and later): the
 
 | Item | What it is | Drawn as |
 |---|---|---|
-| **Data** (the curve itself) | the measured points (CurveMole's current data, after its transformations), with all their columns in the table: x, y, σ, weights, the model, residuals, original values, ... | dots in the curve's colour; the points excluded from the fit are hidden here (restorable) |
+| **Data** (the curve itself) | the measured points (CurveMole's current data, after its transformations), with all their columns in the table: x, y, σ, weights, the model, residuals, original values, ... | line (1 pt) in the curve's colour; the points excluded from the fit are left out (restorable) |
 | **Fit** | the total model; it is called *Fit* only if the fit is up to date, otherwise *Model (not fitted)* or *Model (outdated)* | green line, on CurveMole's dense grid (smooth) or on the data points |
 | **Confidence band** | the model ± its confidence interval (only for fits that are up to date) | filled band (new plot type *Band*), not drawn at first |
 | **each function** of the model | peaks, background, ... with their fit parameters (value ± standard error, interval) and derived quantities (area, FWHM) | dashed lines in CurveMole's colours; background functions dotted grey; multiply / divide / convolve operands are not drawn at first (they are not on the scale of the data) |
 | **Background (total)** | when the model has more than one background function | dotted grey line |
-| **Excluded from fit** | the points masked in CurveMole | grey × |
-| **Residual** | data − fit | not drawn at first: show it and give it a Y offset to put it under the curve |
+| **Excluded from fit** | the points masked in CurveMole | grey ×, not drawn at first |
+| **Residual** | data − fit | grey line, not drawn at first: show it and give it a Y offset to put it under the curve |
 
-Options: smooth model curves (CurveMole's dense grid), CurveMole's colours, axis labels from CurveMole, the excluded points hidden in the data and drawn apart.
+All the lines are 1 pt thick, as for every dataset loaded in samplot. Options: smooth model curves (CurveMole's dense grid), CurveMole's colours, axis labels from CurveMole, the excluded points left out of the data line.
 
 **In the dataset list** every curve keeps its fit and functions **nested under it** (fold them with the arrow). Each of them is a normal samplot dataset, so everything can be chosen for each function: colour, line style and width, markers, legend entry, opacity, drawing order, its table... and the selected one shows its CurveMole parameters in the *CurveMole* box of the Data tab.
 

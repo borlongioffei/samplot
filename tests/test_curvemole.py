@@ -218,3 +218,24 @@ def test_curvemole_program_lookup(monkeypatch, tmp_path):
 def test_fitproj_through_curvemole():
     b = CM.open_source(os.path.join(os.path.dirname(EXAMPLE), "raman_fits.fitproj"))
     assert [c.name for c in b.curves] == ["0.5 GPa", "4.0 GPa", "9.0 GPa"]
+
+
+def test_thin_lines_by_default(bundle):
+    """Every dataset starts as a 1 pt line, CurveMole ones too; the excluded
+    points (crosses) are imported but not drawn at first."""
+    from samplot.model import Dataset
+    assert Dataset(columns=[[1, 2], [3, 4]]).style["kind"] == "line"
+    assert Dataset(columns=[[1, 2], [3, 4]]).style["linewidth"] == 1.0
+    curve = bundle.curves[1]
+    drawn = {key: d for key, _, _, _, d in CM.items(curve)}
+    assert drawn["masked"] is False and drawn["residual"] is False
+    sel = {curve.id: {key: True for key in drawn}}
+    (data, kids), = CM.import_curves(bundle, sel)
+    for ds in [data] + kids:
+        role = ds.meta["curvemole"]["role"]
+        if role == "band":
+            continue
+        if role == "masked":
+            assert ds.style["kind"] == "scatter"
+            continue
+        assert ds.style["kind"] == "line" and ds.style["linewidth"] == 1.0, role
