@@ -5,8 +5,8 @@
 <h1 align="center">samplot</h1>
 
 <p align="center">
-  <b>sam·plot — the <i>sample plotter</i>, by Sam.</b><br>
-  From the measured sample to the published plot: load your XY data, shape the figure with the mouse,<br>
+  <b>sam·plot — the <i>sample plotter</i>.</b><br>
+  Load your XY data and make them shine like gold: shape the figure with the mouse,<br>
   export it at its real size, ready for the journal.
 </p>
 
@@ -18,9 +18,15 @@
 
 ![samplot main window: the graph on the right, datasets and tools in the side panel](docs/screenshot.png)
 
-*Why the name?* samplot sounds like **sam**ple **plot**ter, which is what it is, and its main developer is Samuele, **Sam** for short.
+samplot is a desktop program (Python, matplotlib, Tk) for **looking at and comparing XY data, then turning them into a publication-quality figure** without writing code. You load your files with a live preview of how they are read, and give the data their last touches in a spreadsheet if needed. You arrange the curves (offsets, waterfall, moving them with the mouse, deleting bad points), break the axes when needed, and adjust every element of the graph from tool tabs and menus. The PDF, SVG, EPS or PNG you export is exactly the figure you saw on screen, at the size it will have on the printed page.
 
-samplot is a desktop program (Python, matplotlib, Tk) for **looking at and comparing XY data, then turning them into a publication-quality figure** without writing code. You load your files with a live preview of how they are read, then edit and compute the data in a spreadsheet. You arrange the curves (offsets, waterfall, moving them with the mouse, deleting bad points), break the axes when needed, and adjust every element of the graph from tool tabs and menus. The PDF, SVG, EPS or PNG you export is exactly the figure you saw on screen, at the size it will have on the printed page.
+## One instance, one graph
+
+samplot is designed around a simple rule: **one instance, one graph**. A samplot window holds a single figure, the one you are producing, so your attention stays on it: no stacks of plots, no workbooks of sheets, nothing else asking for your time. Need another figure? Start samplot again.
+
+For the same reason, samplot is not a data-analysis program. Data are treated and prepared elsewhere: fits, background subtraction, peak analysis, whole experimental series. The table, the formulas and the point tools in samplot are only for the last touches (a unit conversion, a normalisation, a spike to remove). A good companion is [**CurveMole**](https://github.com/SebRoLENS/curvemole), free software (GPL-3.0) also developed at LENS. It does interactive curve fitting for spectroscopy, diffraction, kinetics and other x–y data: you build the model on the plot (Gaussian, Lorentzian, Voigt or pseudo-Voigt peaks plus a background), fit a single curve or a series measured against temperature, pressure or time, assess the uncertainty of the parameters, and export the numerical results. It runs on Windows, Linux and macOS.
+
+Then bring the prepared XY data into samplot, and make them shine like gold.
 
 ## What it does
 
@@ -263,12 +269,12 @@ xvfb-run python3 tools/monkey_test.py --steps 1500 --seed 1   # random GUI stres
 xvfb-run -a -s "-screen 0 1960x1000x24" python3 tools/make_screenshots.py   # README pictures
 ```
 
-## Credits
-
-samplot is written by **Samuele Fanetti** (Sam).
-
 ## License
 
 Copyright © 2026 Samuele Fanetti.
 
 samplot is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+## Developed at LENS
+
+samplot is developed by [**Samuele Fanetti**](https://lens.unifi.it/aboutus/profile/samuele-fanetti) of the [High Pressure Chemistry and Physics](https://lens.unifi.it/research/photonic-materials/-/high-pressure-chemistry-and-physics) group at [LENS - European Laboratory for Non-Linear Spectroscopy](https://lens.unifi.it).
