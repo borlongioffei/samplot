@@ -11,9 +11,9 @@ A value of None means "automatic".
 
 import copy
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 HOMEPAGE = "https://github.com/borlongioffei/samplot"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 # Colours given to new datasets, in order (matplotlib "tab10").
 PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd",
@@ -33,20 +33,22 @@ DEFAULT_SETTINGS = {
         "top": 0.95,
     },
     "fonts": {
-        "family": "DejaVu Sans",   # global family, used where an element says ""
-        "mathtext": "dejavusans",  # font set for $...$ math text
+        # One font for every text of the graph (title, labels, numbers, legend,
+        # tags and $...$ math text); only the sizes differ.
+        "family": "Arial",
+        "math_italic": False,      # letters in $...$ in italic (False: upright, as the text)
         "unicode_minus": True,
     },
     "title": {
-        "text": "", "family": "", "size": 14.0, "weight": "normal",
+        "text": "", "size": 14.0, "weight": "normal",
         "style": "normal", "color": "black", "loc": "center", "pad": 6.0,
     },
     "xlabel": {
-        "text": "x", "family": "", "size": 12.0, "weight": "normal",
+        "text": "x", "size": 12.0, "weight": "normal",
         "style": "normal", "color": "black", "pad": 4.0,
     },
     "ylabel": {
-        "text": "y", "family": "", "size": 12.0, "weight": "normal",
+        "text": "y", "size": 12.0, "weight": "normal",
         "style": "normal", "color": "black", "pad": 4.0,
     },
     "xaxis": {
@@ -73,12 +75,19 @@ DEFAULT_SETTINGS = {
     },
     "legend": {
         "show": True, "loc": "best", "x": 0.70, "y": 0.70,
-        "family": "", "size": 10.0, "textcolor": "black", "color_by_line": False,
+        "size": 10.0, "textcolor": "black", "color_by_line": False,
         "title": "", "title_size": 10.0,
         "frame": True, "fancybox": True, "shadow": False, "framealpha": 0.8,
         "facecolor": "white", "edgecolor": "#cccccc",
         "ncols": 1, "reverse": False, "markerscale": 1.0, "handlelength": 2.0,
         "labelspacing": 0.5, "borderpad": 0.4, "columnspacing": 2.0,
+        # Waterfall labels: instead of the legend box, each curve's label is
+        # written at the right side of the graph, at the height of the curve
+        # (it follows the curve when the curves are separated or moved).
+        "waterfall": False,
+        "waterfall_dx": 6.0,       # pt from the right edge of the frame (< 0: inside)
+        "waterfall_dy": 0.0,       # pt from the curve to the label centre (< 0: below)
+        "waterfall_level": "end",  # end | min | max: height of the curve used
     },
     "export": {
         "format": "pdf", "dpi": 300, "transparent": False, "bbox": "figure",
@@ -116,7 +125,7 @@ DEFAULT_SETTINGS = {
 
 DEFAULT_STYLE = {
     "label": "", "visible": True, "in_legend": True,
-    "kind": "line",            # line | scatter | line+markers | steps | sticks | area
+    "kind": "line",            # line | scatter | line+markers | steps | sticks | area | band
     "color": None,             # None -> taken from PALETTE when loaded
     "alpha": 1.0,
     "linestyle": "-", "linewidth": 1.5,
@@ -134,7 +143,8 @@ DEFAULT_STYLE = {
 
 # Per-dataset bookkeeping saved with the data (not style).  "format" holds the
 # import options (separator, columns, ...) used to read the file again.
-DEFAULT_META = {"source": "", "columns": "", "loaded": "", "format": None}
+DEFAULT_META = {"source": "", "columns": "", "loaded": "", "format": None,
+                "curvemole": None}     # where a CurveMole curve or fit function comes from
 
 # Settings sections that form the "style" of a graph (what "save style as
 # default" stores); "export" and "view" are also kept.
@@ -155,7 +165,8 @@ def default_style():
 
 KINDS = [("line", "Line"), ("scatter", "Dots / markers"),
          ("line+markers", "Line + markers"), ("steps", "Steps (histogram)"),
-         ("sticks", "Sticks (vertical bars)"), ("area", "Filled area")]
+         ("sticks", "Sticks (vertical bars)"), ("area", "Filled area"),
+         ("band", "Band (y \u00b1 error)")]
 
 LINESTYLES = [("-", "solid"), ("--", "dashed"), (":", "dotted"),
               ("-.", "dash-dot"), ("None", "none")]
@@ -176,9 +187,8 @@ WEIGHTS = [("normal", "normal"), ("light", "light"), ("semibold", "semibold"),
 
 FONT_STYLES = [("normal", "normal"), ("italic", "italic"), ("oblique", "oblique")]
 
-MATHTEXT_SETS = [("dejavusans", "DejaVu Sans"), ("dejavuserif", "DejaVu Serif"),
-                 ("cm", "Computer Modern (LaTeX look)"), ("stix", "STIX (Times-like)"),
-                 ("stixsans", "STIX sans"), ("custom", "same as text font")]
+WATERFALL_LEVEL = [("end", "right end of the curve"), ("max", "top of the curve"),
+                   ("min", "bottom of the curve")]
 
 TITLE_LOC = [("center", "center"), ("left", "left"), ("right", "right")]
 

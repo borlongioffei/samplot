@@ -5,7 +5,7 @@
 
 DataSheet shows the columns of one dataset; double-click a cell to edit it
 (Enter moves to the next row, Tab to the next column).  CalcDialog sets the
-values of a column from a formula, QtiPlot style: col("A"), or simply A,
+values of a column from a formula: col("A"), or simply A,
 is a column; i is the row number (1..n); every numpy function is available.
 """
 

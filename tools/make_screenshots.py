@@ -26,6 +26,7 @@ import fnmatch
 import glob
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,10 @@ JOBS = {   # name: (pictures, depends on)   -- run in this order
     "style": (["screenshot_style.png"],
               GRAPH + PANEL + PRESSURE + ["samplot/colorpick.py"]),
     "broken": (["screenshot_broken.png"], GRAPH + PANEL + ["examples/broken_axis.sam"]),
+    "labels": (["screenshot_labels.png"], GRAPH + PANEL + PRESSURE),
+    "curvemole": (["screenshot_curvemole_import.png", "screenshot_curvemole.png"],
+                  GRAPH + PANEL + ["samplot/curvemole.py", "samplot/cmimport.py",
+                                   "examples/curvemole/*"]),
     "import_preview": (["screenshot_import.png"],
                        ["samplot/app.py", "samplot/importer.py", "samplot/dataio.py",
                         "samplot/render.py", "samplot/defaults.py", "examples/data/*"]),
@@ -473,11 +478,62 @@ def all_widgets(w):
     return out
 
 
+def curvemole():
+    """The CurveMole import window, then the curves with their nested functions."""
+    from samplot.cmimport import CurveMoleDialog
+    app.new_project()
+    settle()
+    # opened from a temporary "home", so that the picture shows ~/raman_fits.zip
+    home = os.environ.get("HOME")
+    os.environ["HOME"] = TMP
+    try:
+        src = os.path.join(TMP, "raman_fits.zip")
+        shutil.copy(os.path.join(EX, "curvemole", "raman_fits.zip"), src)
+        dlg = app.open_curvemole(src)
+    finally:
+        if home is not None:
+            os.environ["HOME"] = home
+    dlg.geometry("+0+0")
+    settle(0.6)
+    kid = dlg.tree.get_children(dlg.tree.get_children()[0])[3]      # Band A
+    dlg.tree.selection_set(kid)
+    settle(0.4)
+    save(grab_window(dlg), "screenshot_curvemole_import.png")
+    dlg.do_import()
+    settle()
+    tops = [d for d in app.project.datasets if not d.parent]
+    app.tree.selection_set([str(d.id) for d in tops])
+    app.apply_separation()
+    settle()
+    band = [k for k in app.project.children(tops[1].id)
+            if (k.meta.get("curvemole") or {}).get("component") == "Band A"][0]
+    for d in (tops[0], tops[2]):                  # folded groups, and one open
+        app.tree.item(str(d.id), open=False)
+        app._closed.add(str(d.id))
+    app.side.sashpos(0, 300)
+    app.tree.selection_set(str(band.id))
+    app.tree.see(str(band.id))
+    app.show_tab("Data")
+    app.set_status("From CurveMole: each curve with its fit, background and bands nested "
+                   "under it; they move with it, each with its own style.")
+    settle(0.6)
+    save(grab_main(), "screenshot_curvemole.png")
+    assert isinstance(dlg, CurveMoleDialog)
+
+
 def broken():
     open_example("broken_axis.sam")
     app.show_tab("Broken axis")
     app.set_status("Broken X axis: two pieces, double-slash marks.")
     save(grab_main(), "screenshot_broken.png")
+
+
+def labels():
+    open_example("pressure_series.sam")
+    app.show_tab("Text & legend")
+    app.set_status("Waterfall labels: each label beside its curve, in the same font as the "
+                   "whole graph; drag one to move them all.")
+    save(grab_main(), "screenshot_labels.png")
 
 
 def import_preview():

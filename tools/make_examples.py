@@ -55,7 +55,7 @@ def main():
     prj = Project()
     S = prj.settings
     S["figure"].update(width_cm=8.5, height_cm=9.5, layout="tight", pad=0.4)
-    S["fonts"].update(family="DejaVu Sans", mathtext="dejavusans")
+    S["fonts"].update(family="Arial")     # (Liberation Sans where Arial is not installed)
     S["xlabel"].update(text="Raman shift (cm$^{-1}$)", size=9.0, pad=2.0)
     S["ylabel"].update(text="Intensity (arb. units)", size=9.0, pad=4.0)
     for a in ("xaxis", "yaxis"):
@@ -64,7 +64,9 @@ def main():
     S["xaxis"].update(min=150.0, max=1290.0, major_step=200.0, minor="4")
     S["yaxis"].update(show_labels=False, minor="none", margin=0.03)
     S["frame"].update(linewidth=0.8)
-    S["legend"].update(show=False)
+    # waterfall labels: each curve's label at the right, at the height of the curve
+    S["legend"].update(show=True, waterfall=True, waterfall_dx=4.0, waterfall_dy=0.0,
+                       color_by_line=True, size=7.5)
     S["export"].update(dpi=600, meta_title="samplot example figure (synthetic data)",
                        meta_author="samplot")
 
@@ -75,9 +77,7 @@ def main():
         ds = Dataset(columns=list(t.data.T), titles=t.names,
                      style={"label": f"{p} GPa", "linewidth": 1.0, "y_offset": 1100.0 * i,
                             "color": "#%02x%02x%02x" % tuple(
-                                int(255 * c) for c in cmap(0.85 * i / (n - 1))[:3]),
-                            "tag": f"{p} GPa", "tag_x": 1180.0, "tag_dy": 230.0,
-                            "tag_size": 7.5, "tag_ha": "center"},
+                                int(255 * c) for c in cmap(0.85 * i / (n - 1))[:3])},
                      meta={"source": f"examples/data/{os.path.basename(path)}",
                            "columns": "x=1 y=2", "format": dict(dataio.DEFAULT_FORMAT,
                                                                  x=0, y=1, err=-1)})
@@ -85,10 +85,8 @@ def main():
     # reference band positions as sticks (a second plot type in the same graph)
     ref = Dataset(columns=[[300.0, 520.0, 760.0, 1002.0], [-400.0, -260.0, -560.0, -400.0]],
                   titles=["band position", "stick top"],
-                  style={"label": "reference", "kind": "sticks", "color": "#555555",
-                         "linewidth": 1.2, "baseline": -700.0, "y_offset": 0.0,
-                         "tag": "ref.", "tag_x": 1180.0, "tag_dy": 50.0, "tag_size": 7.5,
-                         "tag_ha": "center", "in_legend": False},
+                  style={"label": "ref.", "kind": "sticks", "color": "#555555",
+                         "linewidth": 1.2, "baseline": -700.0, "y_offset": 0.0},
                   meta={"source": "typed in", "columns": ""})
     prj.add_dataset(ref)
 
@@ -104,8 +102,6 @@ def main():
     S["broken"].update(x_on=True, x_break1_from=640.0, x_break1_to=950.0,
                        mark="double", gap=4.0)
     S["xaxis"].update(min=150.0, max=1290.0, major_step=100.0, minor="2")
-    for ds in prj.datasets:
-        ds.style["tag_x"] = 1240.0
     S["export"]["dpi"] = 600
     broken_path = os.path.join(ROOT, "examples", "broken_axis.sam")
     projectio.save_project(prj, broken_path)

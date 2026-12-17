@@ -286,6 +286,51 @@ def act_color():
     elif act == "auto": pick.automatic()
     if pick.winfo_exists(): pick.destroy()
 
+def act_curvemole():
+    """Import the CurveMole example with random choices, or reload it."""
+    if rnd.random() < 0.3 and app.selected_ids():
+        app.reload_curvemole(); return
+    dlg = app.open_curvemole(os.path.join(ROOT, "examples", "curvemole", "raman_fits.zip"))
+    if dlg is None: return
+    root.update()
+    rnd.choice([lambda: None, lambda: dlg.preset(rnd.choice(["all", "fits", "data", "none"]))])()
+    iids = list(dlg.state_)
+    for _ in range(rnd.randint(0, 6)):
+        dlg._toggle(rnd.choice(iids), rnd.randint(0, 1))
+    for v in dlg.opt.values():
+        if rnd.random() < 0.3: v.set(not v.get())
+    if rnd.random() < 0.85 and dlg.selection():
+        dlg.do_import()
+    else:
+        dlg.destroy()
+
+def act_labels():
+    """Waterfall labels: switch them, change offsets / height, drag one."""
+    L = app.project.settings["legend"]
+    r = rnd.random()
+    if r < 0.3:
+        app.push_undo(); L["waterfall"] = not L["waterfall"]; L["show"] = True; app.changed(tree=False)
+    elif r < 0.5:
+        app.push_undo()
+        L["waterfall_dx"] = rnd.choice([-30.0, -4.0, 0.0, 6.0, 40.0, 900.0])
+        L["waterfall_dy"] = rnd.choice([-20.0, 0.0, 8.0, 500.0])
+        L["waterfall_level"] = rnd.choice(["end", "min", "max"])
+        app.changed(tree=False)
+    labels = getattr(app.result, "labels", []) if app.result else []
+    if labels:
+        t = rnd.choice(labels)
+        try:
+            bb = t.get_window_extent()
+        except Exception:
+            return
+        k = app.cw.winfo_width() / max(1.0, app.fig.bbox.width)
+        x, y = int(0.5 * (bb.x0 + bb.x1) * k), int(app.cw.winfo_height() - 0.5 * (bb.y0 + bb.y1) * k)
+        app.cw.event_generate("<Motion>", x=x, y=y)
+        app.cw.event_generate("<ButtonPress-1>", x=x, y=y)
+        for _ in range(rnd.randint(0, 4)):
+            x2, y2 = cvxy(); app.cw.event_generate("<B1-Motion>", x=x2, y=y2)
+        app.cw.event_generate("<ButtonRelease-1>", x=x, y=y)
+
 def act_keys():
     app.cw.focus_set()            # "focus -force" can crash Tk 8.6 under Xvfb without a window manager
     for _ in range(rnd.randint(1, 4)):
@@ -362,7 +407,7 @@ def act_misc():
 
 ACTIONS = [(act_button, 18), (act_menu, 10), (act_field, 20), (act_select, 12), (act_mouse, 15), (act_keys, 4),
            (act_sheet, 8), (act_dialog, 6), (act_clip, 2), (act_undo, 6), (act_misc, 5), (act_points, 8),
-           (act_color, 4)]
+           (act_color, 4), (act_curvemole, 2), (act_labels, 4)]
 WEIGHTED = [a for a, w in ACTIONS for _ in range(w)]
 counts = {}
 no_graph = 0

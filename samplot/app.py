@@ -23,11 +23,13 @@ from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.transforms import Affine2D  # noqa: E402
 
+from . import curvemole as cmole  # noqa: E402
 from . import dataio, dialogs, projectio, schema  # noqa: E402
 from . import defaults as D  # noqa: E402
 from .desktop import icon_path  # noqa: E402
 from .filedialogs import ask_open_file, ask_open_files, ask_save_file  # noqa: E402
 from .forms import Field as F  # noqa: E402
+from .cmimport import CurveMoleDialog  # noqa: E402
 from .forms import PropertyDialog  # noqa: E402
 from .importer import ImportDialog, Source  # noqa: E402
 from .model import Dataset, Project, merge_settings  # noqa: E402
@@ -43,7 +45,11 @@ DATA_TYPES = [("Data files", "*.txt *.dat *.csv *.tsv *.xy *.xye *.chi *.asc *.p
               ("All files", "*")]
 ZOOMS = ["Fit", "50%", "75%", "100%", "125%", "150%", "200%", "300%"]
 SHORT_KIND = {"line": "line", "scatter": "dots", "line+markers": "line+mk",
-              "steps": "steps", "sticks": "sticks", "area": "area"}
+              "steps": "steps", "sticks": "sticks", "area": "area", "band": "band"}
+CURVEMOLE_TYPES = [("CurveMole project or analysis export",
+                    "*.fitproj *.zip manifest.json *.csv"),
+                   ("CurveMole project", "*.fitproj"), ("Zipped analysis export", "*.zip"),
+                   ("All files", "*")]
 NOT_STYLE = {("xaxis", "min"), ("xaxis", "max"), ("yaxis", "min"), ("yaxis", "max")}
 SKULL = "pirate"          # X11 cursor: skull and crossbones
 POINTS_TAB = "Move data points"
@@ -66,6 +72,17 @@ THE WINDOW
   and, below it, the tool tabs.  Changing tab never moves the graph.  Drag
   the dividers to share the room as you like (it is remembered).  F9 hides
   the side panel, F10 the dataset list.
+
+CURVEMOLE (Data tab, or File > Import CurveMole project)
+  Data fitted with CurveMole (github.com/SebRoLENS/curvemole): open its
+  project (.fitproj, needs CurveMole installed) or its analysis export
+  (the manifest.json of the exported folder, or the folder zipped).  A window
+  lists every curve with its fit functions nested under it: choose what to
+  import and what to draw.  In the list each curve keeps its fit, functions,
+  confidence band, residuals and excluded points nested under it: they move
+  and scale with it, each one with its own style.  Ticking a curve shows or
+  hides the whole group (Ctrl+click: only that line).  Reload from CurveMole
+  updates the values after a new fit, keeping the styles.
 
 DATASETS
   Every loaded file is a dataset: a table with all the columns of the file.
@@ -117,6 +134,16 @@ AXES, BROKEN AXIS, TEXT & LEGEND, FIGURE & EXPORT (tabs)
   title, fonts, legend (drag it with the mouse); figure size in cm, export to
   PDF / SVG / EPS / PNG.  The Graph menu opens dialogs with every setting.
   Math text: $\\Delta\\nu$ (cm$^{-1}$), $P$ (GPa), $\\mathrm{H_2O}$.
+  One font for the whole graph (Arial by default), math text included: only
+  the sizes differ.
+
+WATERFALL LABELS (Text & legend tab)
+  "Each label beside its curve" replaces the legend box: every visible curve
+  in the legend gets its label at the right of the graph, at the height of
+  the curve (its right end, top or bottom), without line sample or frame.
+  The labels follow the curves when they are separated or dragged.  X offset
+  from the right edge of the frame (negative: inside), Y offset from the
+  curve, in points; drag a label with the mouse to move them all.
 
 Every change can be undone with Ctrl+Z.
 """
@@ -230,6 +257,7 @@ class App:
         self._drag = None
         self.view_override = None     # temporary zoom outside the Axes tab
         self._legend_press = None
+        self._label_drag = None       # waterfall labels being dragged
         self._canvas_px = None
         self._hover_t = 0.0
         self._recovering = False
@@ -246,6 +274,7 @@ class App:
         self.points_var = tk.StringVar(value="off")     # mouse on the points: off/kill/move
         self.move_dir_var = tk.StringVar(value="y")     # moving points: y / x / xy
         self.data_info = tk.StringVar()
+        self.cm_info = tk.StringVar()
         self.dm_info = tk.StringVar()
         self.sep_info = tk.StringVar()
         self.kill_info = tk.StringVar()
@@ -306,14 +335,20 @@ class App:
                   font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
         tf = ttk.Frame(self.left)
         tf.pack(fill="both", expand=True)
-        cols = ("vis", "name", "kind", "dx", "dy")
-        self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="extended",
+        # the label is in the tree column: datasets nested under another one
+        # (e.g. the fit functions of a CurveMole curve) are indented under it
+        cols = ("vis", "kind", "dx", "dy")
+        self.tree = ttk.Treeview(tf, columns=cols, show="tree headings", selectmode="extended",
                                  height=6)
-        for c, text, w, anchor in (("vis", "\u2713", 26, "center"), ("name", "Label", 130, "w"),
-                                   ("kind", "Type", 50, "w"), ("dx", "X offset", 68, "e"),
-                                   ("dy", "Y offset", 68, "e")):
+        self.tree.heading("#0", text="Label", anchor="w")
+        self.tree.column("#0", width=150, minwidth=60, stretch=True)
+        for c, text, w, anchor in (("vis", "\u2713", 26, "center"), ("kind", "Type", 50, "w"),
+                                   ("dx", "X offset", 62, "e"), ("dy", "Y offset", 62, "e")):
             self.tree.heading(c, text=text)
-            self.tree.column(c, width=w, minwidth=20, anchor=anchor, stretch=(c == "name"))
+            self.tree.column(c, width=w, minwidth=20, anchor=anchor, stretch=False)
+        self._closed = set()                     # groups folded in the list
+        self.tree.bind("<<TreeviewOpen>>", lambda e: self._closed.discard(self.tree.focus()))
+        self.tree.bind("<<TreeviewClose>>", lambda e: self._closed.add(self.tree.focus()))
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -387,6 +422,10 @@ class App:
                            Btn("Unload selected", self.remove_selected)],
                           [Btn("Clone selected", self.duplicate_selected),
                            Btn("New empty", self.new_dataset)]]),
+            ("CurveMole (data fitted with CurveMole)", [
+                [Btn("Open CurveMole project...", self.import_curvemole),
+                 Btn("Reload from CurveMole", self.reload_curvemole)],
+                [Info(self.cm_info, wrap=W)]]),
             ("Drawn (\u2713) and order", [
                 [Btn("Tick selected", lambda: self.set_visible(True)),
                  Btn("Untick selected", lambda: self.set_visible(False))],
@@ -520,7 +559,8 @@ class App:
                        [F("title.size", "Size (pt)", "float", minv=1, width=5),
                         F("title.weight", "Weight", "choice", D.WEIGHTS, width=8)]]),
             ("Fonts", [[F("fonts.family", "Font", "font", width=22, span=3)],
-                       [F("fonts.mathtext", "Math", "choice", D.MATHTEXT_SETS, width=22, span=3)],
+                       [Info("One font for the whole graph, $...$ math included; only "
+                             "the sizes differ.", wrap=W)],
                        [F("xlabel.size", "X label (pt)", "float", minv=1, width=5),
                         F("ylabel.size", "Y label (pt)", "float", minv=1, width=5)],
                        [F("xaxis.labelsize", "X numbers", "float", minv=1, width=5),
@@ -532,6 +572,18 @@ class App:
                         [F("legend.frame", "Frame", "bool"),
                          F("legend.reverse", "Reverse order", "bool")],
                         [F("legend.title", "Title", "str", width=24, span=3)]]),
+            ("Labels beside the curves (waterfall)", [
+                [F("legend.waterfall", "Each label beside its curve", "bool", span=3)],
+                [F("legend.waterfall_dx", "X offset (pt)", "float", width=5),
+                 F("legend.waterfall_dy", "Y offset (pt)", "float", width=5)],
+                [F("legend.waterfall_level", "Height", "choice", D.WATERFALL_LEVEL,
+                   width=20, span=3)],
+                [F("legend.color_by_line", "In the curve colour", "bool", span=3)],
+                [Info("Instead of the legend box, each curve's label is written at the "
+                      "right of the graph, at the height of the curve, and follows it when "
+                      "the curves are separated or moved.  X offset from the right edge of "
+                      "the frame (negative: inside), Y offset above the curve.  The labels "
+                      "can also be dragged with the mouse.", wrap=W)]]),
             ("More", [[Btn("Fonts...", lambda: self.graph_dialog_open("Fonts")),
                        Btn("Legend...", lambda: self.graph_dialog_open("Legend"))],
                       [Btn("Title...", lambda: self.graph_dialog_open("Title"))]]),
@@ -596,6 +648,7 @@ class App:
                       command=lambda: self.save_project(save_as=True))
         f.add_separator()
         f.add_command(label="Load data...", accelerator="Ctrl+L", command=self.load_data)
+        f.add_command(label="Import CurveMole project...", command=self.import_curvemole)
         f.add_command(label="Paste data from clipboard", accelerator="Ctrl+Shift+V",
                       command=self.paste_data)
         f.add_command(label="Reload selected from file", command=self.reload_selected)
@@ -964,6 +1017,7 @@ class App:
 
     def redraw(self):
         self._update_canvas_size()
+        self._label_drag = None
         if self.result is not None and self.result.legend is not None:
             try:
                 self.result.legend.set_draggable(False)
@@ -1113,10 +1167,17 @@ class App:
             except ValueError:
                 fg = "black"
             self.tree.tag_configure(tag, foreground=fg)
-            self.tree.insert("", "end", iid=str(ds.id), tags=(tag,), values=(
-                "✓" if s["visible"] else "", s["label"] or "(no label)",
-                SHORT_KIND.get(s["kind"], s["kind"]),
-                f"{float(s['x_offset']):.6g}", f"{float(s['y_offset']):.6g}"))
+            parent = str(ds.parent) if ds.parent and self.tree.exists(str(ds.parent)) else ""
+            text = s["label"] or "(no label)"
+            if parent:                  # under "sample": "sample: Fit" is shown as "Fit"
+                head = (self.project.get(ds.parent).style["label"] or "") + ": "
+                if text.startswith(head) and len(text) > len(head):
+                    text = text[len(head):]
+            self.tree.insert(parent, "end", iid=str(ds.id), tags=(tag,), text=text,
+                             open=str(ds.id) not in self._closed, values=(
+                                 "✓" if s["visible"] else "",
+                                 SHORT_KIND.get(s["kind"], s["kind"]),
+                                 f"{float(s['x_offset']):.6g}", f"{float(s['y_offset']):.6g}"))
         keep = [str(i) for i in sel if self.project.get(i) is not None]
         if keep:
             self.tree.selection_set(keep)
@@ -1145,11 +1206,16 @@ class App:
                 f"  ({ds.nrows} rows x {ds.ncols} columns)" if len(ids) == 1 else "")
         self.data_info.set(txt)
         sel = [P.get(i) for i in ids]
+        self.cm_info.set(cmole.describe(sel[0]) if sel and cmole.describe(sel[0]) else
+                         "Open a CurveMole project (.fitproj) or analysis export: every curve "
+                         "comes with its fit functions nested under it.")
         ndel = sum(len(d.excluded) for d in sel)
         self.kill_info.set(f"{ndel} point(s) deleted in the {len(sel)} selected dataset(s)."
                            if sel else "No dataset selected.")
         # separation preview
-        group = sel if len(sel) >= 2 else [d for d in P.datasets if d.style["visible"]]
+        osel = P.outermost(sel)
+        group = osel if len(osel) >= 2 else [d for d in P.datasets
+                                             if d.style["visible"] and not d.parent]
         H, W = self._extent(group)
         L = self.local
         dy = L["sep_y"] * H / 100 if L["sep_y_unit"] == "pct" else L["sep_y"]
@@ -1179,7 +1245,10 @@ class App:
             ds = self.project.get(int(iid)) if iid else None
             if ds is not None:
                 self.push_undo()
-                ds.style["visible"] = not ds.style["visible"]
+                value = not ds.style["visible"]
+                ctrl = bool(event.state & 0x0004)
+                for d in [ds] + ([] if ctrl else self.project.children(ds.id)):
+                    d.style["visible"] = value       # a group: with its nested datasets
                 self.changed()
                 return "break"
         return None
@@ -1212,14 +1281,19 @@ class App:
         ids = self._need_selection()
         if ids:
             self.push_undo()
-            for i in ids:
-                ds = self.project.get(i)
-                ds.style["visible"] = not ds.style["visible"]
+            sel = [self.project.get(i) for i in ids]
+            for ds in self.project.outermost(sel):        # a group: with its nested datasets
+                value = not ds.style["visible"]
+                for d in [ds] + self.project.children(ds.id):
+                    d.style["visible"] = value
             self.changed()
 
     def set_visible(self, value, everything=False):
         targets = self.project.datasets if everything else \
             [self.project.get(i) for i in self._need_selection()]
+        if not everything:                      # a group: with its nested datasets
+            targets = targets + [k for d in self.project.outermost(targets)
+                                 for k in self.project.children(d.id)]
         targets = [d for d in targets if d.style["visible"] != value]
         if targets:
             self.push_undo()
@@ -1231,9 +1305,12 @@ class App:
         ids = self._need_selection()
         if ids:
             self.push_undo()
+            n = len(self.project.datasets)
             self.project.remove(ids)
+            n -= len(self.project.datasets)
             self.changed()
-            self.set_status(f"Unloaded {len(ids)} dataset(s).  Ctrl+Z to undo.")
+            self.set_status(f"Unloaded {n} dataset(s) (a curve goes with the functions nested "
+                            "under it).  Ctrl+Z to undo.")
 
     def duplicate_selected(self):
         ids = self._need_selection()
@@ -1253,12 +1330,18 @@ class App:
                                        min(len(self.project.datasets), delta)))
             self.changed()
 
+    def _arrange_targets(self, ids):
+        """Datasets to move or scale: a group once, through its outermost dataset
+        (the datasets nested under it follow)."""
+        return self.project.outermost([d for d in (self.project.get(i) for i in ids)
+                                       if d is not None])
+
     def reset_offsets(self):
         ids = self._need_selection()
         if ids:
             self.push_undo()
-            for i in ids:
-                self.project.get(i).style.update(x_offset=0.0, y_offset=0.0, y_scale=1.0)
+            for d in self._arrange_targets(ids):
+                d.style.update(x_offset=0.0, y_offset=0.0, y_scale=1.0)
             self.changed()
 
     def normalise(self):
@@ -1266,8 +1349,7 @@ class App:
         if not ids:
             return
         self.push_undo()
-        for i in ids:
-            ds = self.project.get(i)
+        for ds in self._arrange_targets(ids):
             finite = np.abs(ds.y[np.isfinite(ds.y)])
             if finite.size and finite.max() > 0:
                 ds.style["y_scale"] = float(f"{1.0 / finite.max():.10g}")
@@ -1284,8 +1366,9 @@ class App:
         return True
 
     def apply_separation(self):
-        sel = [self.project.get(i) for i in self.selected_ids()]
-        group = sel if len(sel) >= 2 else [d for d in self.project.datasets if d.style["visible"]]
+        sel = self._arrange_targets(self.selected_ids())
+        group = sel if len(sel) >= 2 else [d for d in self.project.datasets
+                                           if d.style["visible"] and not d.parent]
         if len(group) < 2:
             messagebox.showinfo("Separation", "Select at least two datasets (or draw at least "
                                 "two).", parent=self.root)
@@ -1310,8 +1393,8 @@ class App:
             return
         L = self.local
         self.push_undo()
-        for i in ids:
-            st = self.project.get(i).style
+        for d in self._arrange_targets(ids):
+            st = d.style
             st["x_offset"] = float(f"{float(st['x_offset']) + L['add_x']:.12g}")
             st["y_offset"] = float(f"{float(st['y_offset']) + L['add_y']:.12g}")
             st["y_scale"] = float(f"{float(st['y_scale']) * L['mul_y']:.12g}")
@@ -1543,9 +1626,10 @@ class App:
             self.export_dialog.lift()
 
     def _target_ids(self, target):
+        """Datasets stacked or coloured together: groups count once."""
         if target == "selected":
-            return self.selected_ids()
-        return [d.id for d in self.project.datasets if d.style["visible"]]
+            return [d.id for d in self._arrange_targets(self.selected_ids())]
+        return [d.id for d in self.project.datasets if d.style["visible"] and not d.parent]
 
     def waterfall_dialog(self):
         if not self.project.datasets:
@@ -1587,8 +1671,8 @@ class App:
             if not ids:
                 return False
             self.push_undo()
-            for i in ids:
-                st = self.project.get(i).style
+            for d in self._arrange_targets(ids):
+                st = d.style
                 st["x_offset"] = float(f"{float(st['x_offset']) + vals['dx']:.12g}")
                 st["y_offset"] = float(f"{float(st['y_offset']) + vals['dy']:.12g}")
                 st["y_scale"] = float(f"{float(st['y_scale']) * vals['yscale']:.12g}")
@@ -1716,6 +1800,15 @@ class App:
             if not self.toolbar.mode:
                 self._start_point_drag(event)
             return
+        labels = getattr(self.result, "labels", [])
+        hit = [t for t in labels if t.contains(event)[0]] if labels else []
+        if hit and not self.toolbar.mode:
+            L = self.project.settings["legend"]
+            self._label_drag = dict(x0=event.x, y0=event.y, dx=0.0, dy=0.0, label=hit[0],
+                                    ox=float(L["waterfall_dx"]), oy=float(L["waterfall_dy"]),
+                                    arts=[(t, t.get_transform()) for t in labels])
+            self.cw.configure(cursor="fleur")
+            return
         leg = self.result.legend
         if leg is not None and leg.contains(event)[0]:
             self._legend_press = tuple(leg.get_window_extent().bounds)
@@ -1728,14 +1821,22 @@ class App:
         ds_id = self.pick_curve(event.x, event.y)
         if ds_id is None:
             return
+        picked = self.project.get(ds_id)
+        if picked is not None and picked.parent and event.key not in ("control", "ctrl"):
+            ds_id = picked.parent          # a nested curve: the whole group moves (Ctrl: only it)
         self.tree.selection_set(str(ds_id))
         self.tree.see(str(ds_id))
         ax = self._piece(event.x, event.y)
         x0, y0 = ax.transData.inverted().transform((event.x, event.y))
         self._drag = dict(id=ds_id, x0=x0, y0=y0, dx=0.0, dy=0.0, mode=mode, ax=ax,
-                          pi=self._piece_index(ax),
-                          arts=[(a, a.get_transform()) for a in self.result.artists.get(ds_id, [])])
+                          pi=self._piece_index(ax), arts=self._group_artists(ds_id))
         self.cw.configure(cursor="fleur")
+
+    def _group_artists(self, ds_id):
+        """Artists of a dataset and of the datasets nested under it, with their
+        transforms (they move together while a curve is dragged)."""
+        ids = [ds_id] + [k.id for k in self.project.children(ds_id)]
+        return [(a, a.get_transform()) for i in ids for a in self.result.artists.get(i, [])]
 
     def _kill_point(self, event):
         # a triple click (or a quick second double-click on the same spot) must
@@ -1986,10 +2087,8 @@ class App:
                 self.cw.configure(cursor="")
             else:
                 d["ax"] = ax
-                d["arts"] = [(a, a.get_transform()) for a in res.artists.get(d["id"], [])]
-                tr = Affine2D().translate(d["dx"], d["dy"])
-                for a, orig in d["arts"]:
-                    a.set_transform(tr + orig)
+                d["arts"] = self._group_artists(d["id"])
+                self._shift_artists(d["arts"], d["dx"], d["dy"])
         if self._pdrag is not None or self._drag:
             self.canvas.draw_idle()
 
@@ -1998,9 +2097,60 @@ class App:
             self._pdrag = None
             self.redraw()
 
+    @staticmethod
+    def _shift_artists(arts, dx, dy):
+        """Move artists by (dx, dy) data units while a curve is dragged; the
+        waterfall labels stay at the right edge and move only vertically."""
+        for a, orig in arts:
+            sx = 0.0 if getattr(a, "samplot_yonly", False) else dx
+            a.set_transform(Affine2D().translate(sx, dy) + orig)
+
+    def _label_drag_motion(self, event):
+        d = self._label_drag
+        d["dx"], d["dy"] = event.x - d["x0"], event.y - d["y0"]
+        tr = Affine2D().translate(d["dx"], d["dy"])
+        for a, orig in d["arts"]:
+            a.set_transform(orig + tr)
+        self.canvas.draw_idle()
+        k = 72.0 / self.fig.dpi
+        self.set_status(f"Labels: X offset {d['ox'] + d['dx'] * k:+.1f} pt, "
+                        f"Y offset {d['oy'] + d['dy'] * k:+.1f} pt")
+
+    def _label_drag_end(self):
+        d, self._label_drag = self._label_drag, None
+        self.cw.configure(cursor="")
+        if abs(d["dx"]) < 1 and abs(d["dy"]) < 1:
+            for a, orig in d["arts"]:
+                a.set_transform(orig)
+            self.canvas.draw_idle()
+            return
+        k = 72.0 / self.fig.dpi
+        # the labels end at the X offset when inside the frame, and start there
+        # when outside: keep the dragged label where it was dropped
+        t = d["label"]
+        new_dx = d["ox"] + d["dx"] * k
+        try:
+            bb, x1 = t.get_window_extent(), t.axes.bbox.x1
+            if 0.5 * (bb.x0 + bb.x1) > x1:            # mostly outside: starts there
+                new_dx = max(0.0, (bb.x0 - x1) * k)
+            else:                                     # inside: ends there
+                new_dx = min(-0.5, (bb.x1 - x1) * k)
+        except Exception:
+            pass
+        self.push_undo()
+        L = self.project.settings["legend"]
+        L["waterfall_dx"] = round(new_dx * 2) / 2
+        L["waterfall_dy"] = round((d["oy"] + d["dy"] * k) * 2) / 2
+        self.changed(tree=False)
+        self.set_status(f"Labels moved: X offset {L['waterfall_dx']:g} pt, Y offset "
+                        f"{L['waterfall_dy']:g} pt (Text & legend tab).  Ctrl+Z to undo.")
+
     def on_motion(self, event):
         if self._pdrag is not None:
             self._point_drag_motion(event)
+            return
+        if self._label_drag is not None:
+            self._label_drag_motion(event)
             return
         if self._drag:
             d = self._drag
@@ -2009,9 +2159,7 @@ class App:
                 return
             d["dx"] = x - d["x0"] if d["mode"] in ("x", "xy") else 0.0
             d["dy"] = y - d["y0"] if d["mode"] in ("y", "xy") else 0.0
-            tr = Affine2D().translate(d["dx"], d["dy"])
-            for a, orig in d["arts"]:
-                a.set_transform(tr + orig)
+            self._shift_artists(d["arts"], d["dx"], d["dy"])
             self.canvas.draw_idle()
             ds = self.project.get(d["id"])
             self.set_status(f"Moving '{ds.label}':  dX = {d['dx']:+.6g}   dY = {d['dy']:+.6g}")
@@ -2019,10 +2167,13 @@ class App:
         if self.toolbar.mode:
             return
         pm = self.points_mode()
+        labels = getattr(self.result, "labels", None) if self.result else None
         if pm == "kill":
             cursor = self.skull
         elif pm == "move":
             cursor = MOVE_CURSORS[self.move_dir_var.get()]
+        elif labels and any(t.contains(event)[0] for t in labels):
+            cursor = "fleur"
         elif self.project.settings["view"]["drag_mode"] == "off":
             cursor = ""
         else:
@@ -2038,6 +2189,9 @@ class App:
     def on_release(self, event):
         if self._pdrag is not None:
             self._finish_point_drag()
+            return
+        if self._label_drag is not None:
+            self._label_drag_end()
             return
         if self._legend_press is not None:
             before, self._legend_press = self._legend_press, None
@@ -2103,7 +2257,7 @@ class App:
             ky = 0
         if mode == "y":
             kx = 0
-        ids = self.selected_ids()
+        ids = [d.id for d in self._arrange_targets(self.selected_ids())]
         if (kx == 0 and ky == 0) or not ids or self.result is None:
             return "break"
         n = 10 if big else 1
@@ -2189,6 +2343,12 @@ class App:
         ids = self._need_selection()
         if not ids:
             return
+        cm_ids = [i for i in ids if cmole.item_key(self.project.get(i))]
+        if cm_ids:
+            self.reload_curvemole(cm_ids)
+            ids = [i for i in ids if i not in cm_ids]
+            if not ids:
+                return
         done, errors = [], []
         tables = {}
         for i in ids:
@@ -2213,6 +2373,169 @@ class App:
             self.set_status(f"Reloaded from file: {', '.join(done)}  (Ctrl+Z to undo).")
         if errors:
             messagebox.showwarning("Reload", "\n".join(errors[:20]), parent=self.root)
+
+    # ================================================================ CurveMole
+    def import_curvemole(self):
+        path = ask_open_file(self.root, "Open a CurveMole project or analysis export",
+                             self._last_dir, CURVEMOLE_TYPES)
+        if path:
+            self._last_dir = os.path.dirname(path)
+            self.open_curvemole(path)
+
+    def _curvemole_bundle(self, path):
+        """Read a CurveMole project / export; None (after telling why) if impossible."""
+        command = None
+        while True:
+            self.set_status("Reading the CurveMole analysis..." if not
+                            path.lower().endswith(".fitproj") else
+                            "CurveMole is exporting the project (this can take a few seconds)...")
+            self.root.config(cursor="watch")
+            self.root.update_idletasks()
+            try:
+                return cmole.open_source(path, command)
+            except cmole.NeedCurveMole:
+                if not messagebox.askyesno(
+                        "CurveMole", "A CurveMole project (.fitproj) is opened through CurveMole "
+                        "itself, which was not found on this computer.\n\n"
+                        "Do you want to show where CurveMole is (the curvemole command or the "
+                        "CurveMole AppImage)?\n\nWithout CurveMole: in CurveMole choose File "
+                        "\u203a Export analysis bundle, then open the manifest.json of the "
+                        "exported folder (or the folder zipped).", parent=self.root):
+                    return None
+                prog = ask_open_file(self.root, "Where is CurveMole?", os.path.expanduser("~"),
+                                     [("CurveMole program", "*")])
+                if not prog:
+                    return None
+                command = cmole._program_command(prog)
+                try:
+                    cmole.save_program(prog)
+                except OSError:
+                    pass
+            except (cmole.CurveMoleError, OSError, UnicodeDecodeError) as exc:
+                messagebox.showerror("CurveMole", str(exc), parent=self.root)
+                return None
+            finally:
+                self.root.config(cursor="")
+                self.set_status("")
+
+    def open_curvemole(self, path):
+        bundle = self._curvemole_bundle(path)
+        if bundle is not None:
+            return CurveMoleDialog(self, bundle, self._add_curvemole)
+        return None
+
+    def _add_curvemole(self, bundle, selection, options):
+        groups = cmole.import_curves(bundle, selection, options)
+        if not groups:
+            return
+        self.push_undo()
+        P = self.project
+        for parent, kids in groups:
+            P.add_dataset(parent, assign_color=False, relink=False)
+            for k in kids:
+                k.parent = parent.id
+                P.add_dataset(k, assign_color=False, relink=False)
+        P.relink()
+        if options.get("labels"):
+            c = bundle.curve(groups[0][0].meta["curvemole"]["curve_id"])
+            if c is not None:
+                P.settings["xlabel"]["text"] = cmole.axis_label(c.x_label, c.x_unit) or "x"
+                P.settings["ylabel"]["text"] = cmole.axis_label(c.y_label, c.y_unit) or "y"
+        self.changed()
+        self.tree.selection_set([str(p.id) for p, _ in groups])
+        self.tabs.sync()
+        n = sum(1 + len(k) for _, k in groups)
+        self.set_status(f"From CurveMole '{bundle.project}': {len(groups)} curve(s), {n} "
+                        "dataset(s); the fit functions are nested under their curve.  "
+                        "Ctrl+Z to undo.")
+
+    def reload_curvemole(self, ids=None):
+        """Read the CurveMole analysis again (e.g. after a new fit) and update the
+        values of the imported curves and functions, keeping their style."""
+        ids = ids or self.selected_ids()
+        P = self.project
+        parents = []
+        for i in ids:
+            ds = P.get(i)
+            if ds is None or not cmole.item_key(ds):
+                continue
+            top = P.top(ds)
+            if cmole.item_key(top) and top not in parents:
+                parents.append(top)
+        if not parents:
+            messagebox.showinfo("Reload from CurveMole", "Select in the list a curve imported "
+                                "from CurveMole (or one of its functions).", parent=self.root)
+            return
+        by_source = {}
+        for top in parents:
+            by_source.setdefault(top.meta["curvemole"].get("source", ""), []).append(top)
+        report, changed = [], False
+        for source, tops in by_source.items():
+            if not source or not os.path.exists(source):
+                report.append(f"{os.path.basename(source) or '?'}: not found any more")
+                continue
+            bundle = self._curvemole_bundle(source)
+            if bundle is None:
+                continue
+            if not changed:
+                self.push_undo()
+                changed = True
+            for top in tops:
+                report.extend(self._refresh_group(bundle, top))
+        if changed:
+            self.changed()
+            self.tabs.sync()
+        self.set_status("Reloaded from CurveMole: values updated, styles kept.  Ctrl+Z to undo."
+                        if changed else "Nothing reloaded.")
+        if report:
+            messagebox.showinfo("Reload from CurveMole", "\n".join(report[:20]),
+                                parent=self.root)
+
+    def _refresh_group(self, bundle, top):
+        P = self.project
+        rec = top.meta["curvemole"]
+        curve = bundle.curve(rec.get("curve_id"))
+        if curve is None:
+            return [f"'{top.label}': the curve is no longer in the CurveMole project"]
+        opts = dict(cmole.DEFAULT_OPTIONS, **(rec.get("options") or {}))
+        group = [top] + P.children(top.id)
+        have = {cmole.item_key(d)[1]: d for d in group if cmole.item_key(d)}
+        multi = any(d.label.startswith(f"{curve.name}: ") for d in group[1:])
+        notes, nc = [], 0
+        for key, role, comp, label, drawn in cmole.items(curve):
+            new = cmole.build(bundle, curve, key, opts, multi, top.style.get("color"),
+                              comp_index=nc)
+            if role == "component" and not comp.is_background:
+                nc += 1
+            old = have.pop(key, None)
+            if old is None:
+                if key == "data":
+                    continue
+                new.parent = top.id
+                new.style["visible"] = drawn
+                P.add_dataset(new, assign_color=False, relink=False)
+                notes.append(f"'{curve.name}': new item '{new.label}' added")
+                continue
+            excluded = old.excluded
+            if key in ("data", "residual"):        # CurveMole's masks + points deleted here
+                excluded = set(new.excluded) | (set(old.excluded) if old.nrows == new.nrows
+                                                else set())
+            elif old.nrows != new.nrows:
+                excluded = ()
+            old.set_table(new.columns, new.names, new.titles, new.xcol, new.ycol, new.ecol,
+                          excluded)
+            if key == "fit":                    # "Fit" / "Model (outdated)" follows the state
+                for lab in ("Fit", "Model (not fitted)", "Model (outdated)"):
+                    if old.style["label"].endswith(lab):
+                        old.style["label"] = old.style["label"][:-len(lab)] + curve.model_label()
+            keep = old.meta["curvemole"].get("options") if key == "data" else None
+            old.meta = new.meta
+            if keep:
+                old.meta["curvemole"]["options"] = keep
+        for key, d in have.items():
+            notes.append(f"'{d.label}': no longer in the CurveMole project (left as it is)")
+        P.relink()
+        return notes
 
     # ================================================================ files
     def confirm_discard(self):

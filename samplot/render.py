@@ -42,6 +42,7 @@ class RenderResult:
         self.main = main                # title / legend axes
         self.broken = broken
         self.legend = None
+        self.labels = []     # waterfall labels (one per curve), instead of the legend
         self.artists = {}    # dataset id -> list of artists (moved when dragging)
         self.curves = {}     # dataset id -> (x, y, mode, base, index) for picking
         self.notes = []      # messages for the status bar
@@ -54,18 +55,76 @@ class RenderResult:
         return None
 
 
+# Fonts with the same letter widths, used when the chosen one is not installed
+# (e.g. Arial on Linux: Liberation Sans / Arimo).
+FONT_TWINS = {
+    "arial": ["Liberation Sans", "Arimo", "Helvetica", "Nimbus Sans", "Nimbus Sans L",
+              "TeX Gyre Heros", "FreeSans"],
+    "helvetica": ["Nimbus Sans", "Nimbus Sans L", "TeX Gyre Heros", "Liberation Sans",
+                  "Arimo", "Arial", "FreeSans"],
+    "times new roman": ["Liberation Serif", "Tinos", "Nimbus Roman", "TeX Gyre Termes",
+                        "FreeSerif"],
+    "times": ["Nimbus Roman", "TeX Gyre Termes", "Liberation Serif", "Tinos",
+              "Times New Roman", "FreeSerif"],
+    "courier new": ["Liberation Mono", "Cousine", "Nimbus Mono PS", "FreeMono"],
+    "liberation sans": ["Arial", "Arimo"],
+    "arimo": ["Arial", "Liberation Sans"],
+}
+GENERIC_FAMILIES = ("sans-serif", "serif", "monospace", "cursive", "fantasy")
+_FONTS = {}
+_NOTED = set()
+
+
+def _installed(name):
+    from matplotlib import font_manager as fm
+    try:
+        fm.findfont(fm.FontProperties(family=name), fallback_to_default=False)
+        return True
+    except Exception:
+        return False
+
+
+def resolve_font(name):
+    """Font family actually used for *name*, and a note if it is not the
+    requested one (not installed)."""
+    name = (name or "").strip() or D.DEFAULT_SETTINGS["fonts"]["family"]
+    if name not in _FONTS:
+        if name.lower() in GENERIC_FAMILIES or _installed(name):
+            _FONTS[name] = (name, None)
+        else:
+            for twin in FONT_TWINS.get(name.lower(), []):
+                if _installed(twin):
+                    _FONTS[name] = (twin, f"font {name} is not installed: {twin} is used "
+                                          "(same letter widths)")
+                    break
+            else:
+                _FONTS[name] = ("DejaVu Sans", f"font {name} is not installed: "
+                                               "DejaVu Sans is used")
+    return _FONTS[name]
+
+
 def apply_rc(settings):
-    """Global font settings (matplotlib reads them when text is created)."""
+    """Global font settings (matplotlib reads them when text is created).
+
+    One family for everything: title, labels, tick numbers, legend, tags and
+    $...$ math text, which is typeset with the same font as the text (letters
+    upright unless "math_italic"; symbols missing in the font come from STIX).
+    Returns a note when the chosen font is not installed."""
     f = settings["fonts"]
+    fam, note = resolve_font(f["family"])
     rc = matplotlib.rcParams
-    rc["font.family"] = f["family"] or "sans-serif"
-    rc["mathtext.fontset"] = f["mathtext"]
-    if f["mathtext"] == "custom":
-        fam = f["family"] or "sans"
-        rc["mathtext.rm"] = fam
-        rc["mathtext.it"] = fam + ":italic"
-        rc["mathtext.bf"] = fam + ":bold"
+    rc["font.family"] = fam
+    rc["mathtext.fontset"] = "custom"
+    for k, suffix in (("rm", ""), ("sf", ""), ("cal", ""), ("it", ":italic"), ("bf", ":bold"),
+                      ("bfit", ":italic:bold")):
+        if f"mathtext.{k}" in rc:
+            rc[f"mathtext.{k}"] = fam + suffix
+    rc["mathtext.default"] = "it" if f.get("math_italic") else "regular"
+    serif = any(w in fam.lower() for w in ("serif", "times", "roman", "termes", "tinos")) \
+        and "sans" not in fam.lower()
+    rc["mathtext.fallback"] = "stix" if serif else "stixsans"
     rc["axes.unicode_minus"] = bool(f["unicode_minus"])
+    return note
 
 
 _MATH_OK = {}
@@ -95,11 +154,8 @@ def _guard(res, text, where):
 
 
 def text_kw(sec):
-    kw = dict(fontsize=sec["size"], fontweight=sec["weight"],
-              fontstyle=sec["style"], color=sec["color"])
-    if sec.get("family"):
-        kw["fontfamily"] = sec["family"]
-    return kw
+    return dict(fontsize=sec["size"], fontweight=sec["weight"],
+                fontstyle=sec["style"], color=sec["color"])
 
 
 class SafeMultipleLocator(ticker.MultipleLocator):
@@ -166,11 +222,11 @@ def _data_extent(project, a):
                 y = ds.plot_y()
                 arrs = [y]
                 e = ds.plot_yerr()
-                if e is not None and s["show_errors"]:
+                if e is not None and (s["show_errors"] or s["kind"] == "band"):
                     arrs += [y - e, y + e]
                 if s["kind"] in ("sticks", "area"):
-                    arrs.append(np.array([float(s["baseline"]) * float(s["y_scale"])
-                                          + float(s["y_offset"])]))
+                    _, ysc, yof = ds.transform()
+                    arrs.append(np.array([float(s["baseline"]) * ysc + yof]))
             for v in arrs:
                 v = _finite(np.asarray(v, dtype=float))
                 if v.size and np.isfinite(v).any():
@@ -425,7 +481,8 @@ def _plot_dataset(ax, ds, mode="normal", draw_tag=True, dot=5.0):
                    markeredgewidth=float(s["markeredgewidth"]),
                    markevery=max(1, int(s["markevery"])))
     kind = s["kind"]
-    base = float(s["baseline"]) * float(s["y_scale"]) + float(s["y_offset"])
+    _, ysc, yof = ds.transform()
+    base = float(s["baseline"]) * ysc + yof
     arts, pick = [], "line"
     if mode == "kill":
         (h,) = ax.plot(x, y, linestyle="-", linewidth=max(0.6, 0.6 * float(s["linewidth"])),
@@ -452,6 +509,16 @@ def _plot_dataset(ax, ds, mode="normal", draw_tag=True, dot=5.0):
         h = Line2D([], [], color=color, linestyle=ls, linewidth=float(s["linewidth"]),
                    alpha=alpha)
         pick = "sticks"
+    elif kind == "band":                    # y +- error, e.g. a confidence band
+        e = yerr if yerr is not None else np.zeros_like(y)
+        poly = ax.fill_between(x, y - e, y + e, color=color, linewidth=0,
+                               alpha=float(s["fill_alpha"]) * alpha, zorder=z)
+        arts.append(poly)
+        h = poly
+        if s["linestyle"] != "None" and float(s["linewidth"]) > 0:
+            (edge,) = ax.plot(x, y, marker="None", **line_kw, **common)
+            arts.append(edge)
+            h = (poly, edge)
     elif kind == "area":
         poly = ax.fill_between(x, base, y, color=color, linewidth=0,
                                alpha=float(s["fill_alpha"]) * alpha, zorder=z)
@@ -465,7 +532,7 @@ def _plot_dataset(ax, ds, mode="normal", draw_tag=True, dot=5.0):
         (h,) = ax.plot(x, y, marker="None", **line_kw, **common)
         arts.append(h)
 
-    if yerr is not None and s["show_errors"] and mode != "kill":
+    if yerr is not None and s["show_errors"] and mode != "kill" and kind != "band":
         eb = ax.errorbar(x, y, yerr=yerr, fmt="none", ecolor=color,
                          elinewidth=float(s["elinewidth"]), capsize=float(s["capsize"]),
                          alpha=alpha, zorder=z)
@@ -536,8 +603,9 @@ def tag_position(ds):
         xk = ds._kept(ds.x)
         finite = xk[np.isfinite(xk)]
         xr = float(finite.max()) if finite.size else 0.0
-    xt = float(xr) + float(s["x_offset"])
-    yt = ds.y_at(float(xr)) * float(s["y_scale"]) + float(s["y_offset"]) + float(s["tag_dy"])
+    xo, ysc, yof = ds.transform()
+    xt = float(xr) + xo
+    yt = ds.y_at(float(xr)) * ysc + yof + float(s["tag_dy"])
     if not np.isfinite(xt):
         xt = 0.0
     if not np.isfinite(yt):
@@ -554,19 +622,123 @@ def _nearest_segment(v, segs):
     return int(np.argmin([min(abs(v - lo), abs(v - hi)) for lo, hi in segs]))
 
 
+class CurveLabel(Text):
+    """Waterfall label: the legend label of a curve, written at the right side
+    of the graph at the height of the curve (its right end, top or bottom in
+    the visible range), shifted by a fixed distance in points: dx from the
+    right edge of the frame (negative: inside, the label ends there; positive:
+    outside, the label starts there), dy from the curve to the label centre.  The height is
+    found when the label is drawn, so it follows zoom, separation and offsets;
+    the label is hidden when that part of the curve is not in view."""
+
+    def __init__(self, ax, x, y, text, level, dx, dy, **kw):
+        tr = blended_transform_factory(ax.transAxes, ax.transData) + \
+            ScaledTranslation(dx / 72, dy / 72, ax.figure.dpi_scale_trans)
+        super().__init__(1.0, 0.0, text, transform=tr, ha="right" if dx < 0 else "left",
+                         va="center", clip_on=False, **kw)
+        self._xy = (np.asarray(x, float), np.asarray(y, float))
+        self._level = level
+        self.samplot_yonly = True     # dragging the curve moves it only vertically
+
+    def anchor(self, ax=None):
+        """Height (data units) of the label on axes ax (default its own), or None."""
+        ax = ax or self.axes
+        x, y = self._xy
+        if ax is None or x.size == 0 or x.size != y.size:
+            return None
+        try:
+            lo, hi = sorted(ax.get_ylim())
+            ymid = 0.5 * (lo + hi)
+            if ax.get_yscale() == "log":
+                ymid = math.sqrt(lo * hi) if lo > 0 and hi > 0 else 1.0
+            with np.errstate(all="ignore"):
+                px = ax.transData.transform(np.column_stack([x, np.full_like(x, ymid)]))[:, 0]
+            bb = ax.bbox
+            u = (px - bb.x0) / bb.width if bb.width > 0 else px * np.nan
+            ok = np.isfinite(u) & np.isfinite(y) & (u >= -1e-6) & (u <= 1 + 1e-6)
+            if not ok.any():
+                return None
+            tol = 1e-9 * max(abs(lo), abs(hi), 1e-300)
+            inside = ok & (y >= lo - tol) & (y <= hi + tol)
+            if self._level == "max":
+                if not inside.any():
+                    return None
+                v = float(np.max(y[inside]))
+            elif self._level == "min":
+                if not inside.any():
+                    return None
+                v = float(np.min(y[inside]))
+            else:                            # right end: median of its last 3 %
+                uo = u[ok]
+                v = float(np.median(y[ok][uo >= uo.max() - 0.03]))
+            if not (np.isfinite(v) and lo - tol <= v <= hi + tol):
+                return None
+            return v
+        except Exception:
+            return None
+
+    def _place(self):
+        ax = self.axes
+        try:                 # the height is computed again only if the view changed
+            key = (ax.get_xlim(), ax.get_ylim(), tuple(ax.bbox.bounds),
+                   ax.get_xscale(), ax.get_yscale())
+        except Exception:
+            key = None
+        if key is None or key != getattr(self, "_key", None):
+            self._key, self._v = key, self.anchor()
+        v = self._v
+        if v is None:
+            return False
+        self.set_y(v)
+        return True
+
+    def draw(self, renderer):
+        if self._place():
+            super().draw(renderer)
+
+    def get_window_extent(self, renderer=None, dpi=None):
+        if not self._place():
+            a = self.axes.bbox
+            return Bbox([[a.x1, a.y0], [a.x1, a.y0]])
+        return super().get_window_extent(renderer, dpi)
+
+
+def _curve_labels(res, settings, items, column):
+    """Waterfall labels for items [(dataset, label)], on the pieces of the
+    right-most column (top row first)."""
+    L = settings["legend"]
+    dx, dy = float(L["waterfall_dx"]), float(L["waterfall_dy"])
+    level = L["waterfall_level"]
+    for ds, lab in items:
+        if ds.id not in res.curves:
+            continue
+        x, y = res.curves[ds.id][:2]
+        color = (ds.style["color"] or "black") if L["color_by_line"] else L["textcolor"]
+        kw = {} if math_ok(lab) else {"parse_math": False}
+        host = column[0]
+        probe = CurveLabel(host, x, y, lab, level, dx, dy)
+        for ax in column:            # broken Y axis: the piece where the curve is
+            if probe.anchor(ax) is not None:
+                host = ax
+                break
+        t = CurveLabel(host, x, y, lab, level, dx, dy, color=color,
+                       fontsize=float(L["size"]), zorder=40, **kw)
+        host.add_artist(t)
+        res.labels.append(t)
+        res.artists.setdefault(ds.id, []).append(t)
+
+
 def _legend(ax, settings, entries, anchor=None):
     """Legend drawn by axes ax; positions refer to the axes anchor (the
     whole grid of a broken graph), default ax itself."""
     L = settings["legend"]
-    if not L["show"] or not entries:
+    if not L["show"] or not entries or L["waterfall"]:
         return None
     if L["reverse"]:
         entries = entries[::-1]
     handles = [h for h, _ in entries]
     labels = [lab for _, lab in entries]
     prop = {"size": L["size"]}
-    if L["family"]:
-        prop["family"] = L["family"]
     kw = dict(prop=prop, frameon=bool(L["frame"]), fancybox=bool(L["fancybox"]),
               shadow=bool(L["shadow"]), framealpha=float(L["framealpha"]),
               facecolor=L["facecolor"], edgecolor=L["edgecolor"],
@@ -605,7 +777,9 @@ def render(project, fig, highlight=()):
 
     highlight: dataset ids drawn as dots joined by lines (kill-data mode)."""
     S = project.settings
-    apply_rc(S)
+    font_note = apply_rc(S)
+    if hasattr(project, "relink"):
+        project.relink()                 # nested datasets follow their parent
     fig.clear()
     F, B = S["figure"], S["broken"]
     fig.set_facecolor(F["facecolor"])
@@ -653,11 +827,14 @@ def render(project, fig, highlight=()):
         pieces = [[main]]
     res = RenderResult(pieces, main, broken)
     res.notes.extend(notes)
+    if font_note and font_note not in _NOTED:     # said once per session
+        _NOTED.add(font_note)
+        res.notes.append(font_note)
 
     hl = set(highlight)
     dim = bool(hl) and bool(S["view"]["kill_dim"])
     dot = float(S["view"]["kill_dot"])
-    entries = []
+    entries, labelled = [], []
     for ds in project.datasets:
         if not ds.style["visible"]:
             continue
@@ -680,6 +857,7 @@ def render(project, fig, highlight=()):
         lab = ds.style["label"]
         if ds.style["in_legend"] and lab and not lab.startswith("_"):
             entries.append((handle, lab))
+            labelled.append((ds, lab))
 
     X, Y, Fr = S["xaxis"], S["yaxis"], S["frame"]
     inner = bool(B["inner_ticks"])
@@ -746,6 +924,10 @@ def render(project, fig, highlight=()):
         host = pieces[0][ncols - 1]
         host.set_zorder(1)
     res.legend = _legend(host, S, entries, anchor=main)
+    L = S["legend"]
+    if L["show"] and L["waterfall"] and labelled:
+        _curve_labels(res, S, labelled[::-1] if L["reverse"] else labelled,
+                      [row[ncols - 1] for row in pieces])
     bad = [ds.label for ds in project.datasets if ds.style["visible"] and not
            (math_ok(ds.style["label"]) and math_ok(ds.style["tag"]))]
     if bad:

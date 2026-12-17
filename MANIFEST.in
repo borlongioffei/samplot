@@ -1,4 +1,4 @@
 include CHANGELOG.md
 recursive-include tests *.py
-recursive-include examples *.sam *.txt
+recursive-include examples *.sam *.txt *.fitproj *.zip
 recursive-include tools *.py

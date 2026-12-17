@@ -95,17 +95,19 @@ def test_move_point(app, how):
     app.move_dir_var.set(how)
     settle(app)
     ds = app.project.get(i)
-    x0, y0 = float(ds.x[400]), float(ds.y[400])
-    other = ds.y.copy()
+    xs, ys = ds.x.copy(), ds.y.copy()
     drag(app, *pixel(app, ds, 400), 20, -30)
     ds = app.project.get(i)
-    assert (ds.x[400] != x0) == (how in ("x", "xy"))
-    assert (ds.y[400] != y0) == (how in ("y", "xy"))
-    rest = np.arange(ds.nrows) != 400
-    assert np.array_equal(ds.y[rest], other[rest])      # only that point moved
+    # the dots are denser than the pixels: the one grabbed is 400 or a neighbour
+    rows = np.flatnonzero((ds.x != xs) | (ds.y != ys))
+    assert len(rows) == 1 and abs(rows[0] - 400) <= 2   # only that point moved
+    r = rows[0]
+    assert (ds.x[r] != xs[r]) == (how in ("x", "xy"))
+    assert (ds.y[r] != ys[r]) == (how in ("y", "xy"))
     app.undo()
     settle(app)
-    assert app.project.get(i).y[400] == y0 and app.project.get(i).x[400] == x0
+    ds = app.project.get(i)
+    assert np.array_equal(ds.y, ys) and np.array_equal(ds.x, xs)
 
 
 def test_click_without_drag_changes_nothing(app):

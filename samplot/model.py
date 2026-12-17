@@ -60,8 +60,12 @@ class Dataset:
 
     def __init__(self, x=None, y=None, yerr=None, style=None, meta=None, ds_id=0,
                  excluded=(), columns=None, names=None, titles=None,
-                 xcol=0, ycol=1, ecol=None, formulas=None):
+                 xcol=0, ycol=1, ecol=None, formulas=None, parent=None):
         self.id = ds_id
+        # A dataset can be nested under another one (e.g. the fit functions of
+        # a CurveMole curve under its data): it then moves and scales with it.
+        self.parent = parent or None
+        self._pobj = None                # the parent Dataset, set by Project.relink()
         self.style = D.default_style()
         if style:
             self.style.update(style)
@@ -208,11 +212,11 @@ class Dataset:
 
     # Arrays are immutable, so copies can share them (cheap undo snapshots).
     def clone(self, new_id=None):
-        return Dataset(style=copy.deepcopy(self.style), meta=dict(self.meta),
+        return Dataset(style=copy.deepcopy(self.style), meta=copy.deepcopy(self.meta),
                        ds_id=self.id if new_id is None else new_id, excluded=self.excluded,
                        columns=list(self.columns), names=list(self.names),
                        titles=list(self.titles), xcol=self.xcol, ycol=self.ycol,
-                       ecol=self.ecol, formulas=dict(self.formulas))
+                       ecol=self.ecol, formulas=dict(self.formulas), parent=self.parent)
 
     @property
     def label(self):
@@ -228,16 +232,29 @@ class Dataset:
     def _kept(self, arr):
         return arr if not self.excluded else np.delete(arr, self.excluded)
 
+    def transform(self):
+        """(X offset, Y scale, Y offset) from the table to the graph.  A nested
+        dataset adds its own offsets to the transformation of its parent."""
+        s = self.style
+        xo, ys, yo = float(s["x_offset"]), float(s["y_scale"]), float(s["y_offset"])
+        p = self._pobj
+        if p is not None and p is not self:
+            ps = p.style
+            pxo, pys, pyo = float(ps["x_offset"]), float(ps["y_scale"]), float(ps["y_offset"])
+            return xo + pxo, ys * pys, yo * pys + pyo
+        return xo, ys, yo
+
     def plot_x(self):
-        return self._kept(self.x) + float(self.style["x_offset"])
+        return self._kept(self.x) + self.transform()[0]
 
     def plot_y(self):
-        return self._kept(self.y) * float(self.style["y_scale"]) + float(self.style["y_offset"])
+        _, ys, yo = self.transform()
+        return self._kept(self.y) * ys + yo
 
     def plot_yerr(self):
         if self.yerr is None:
             return None
-        return self._kept(self.yerr) * abs(float(self.style["y_scale"]))
+        return self._kept(self.yerr) * abs(self.transform()[1])
 
     def y_at(self, xraw):
         """Raw y interpolated at raw x (used to place curve tags)."""
@@ -264,7 +281,7 @@ class Project:
         self._next_id += 1
         return i
 
-    def add_dataset(self, ds, assign_color=True):
+    def add_dataset(self, ds, assign_color=True, relink=True):
         if not ds.id or self.get(ds.id) is not None:
             ds.id = self.new_id()
         else:
@@ -273,6 +290,8 @@ class Project:
             used = len(self.datasets)
             ds.style["color"] = D.PALETTE[used % len(D.PALETTE)]
         self.datasets.append(ds)
+        if relink:
+            self.relink()
         return ds
 
     def get(self, ds_id):
@@ -287,33 +306,94 @@ class Project:
                 return i
         return -1
 
+    # ------------------------------------------------------------ groups
+    def relink(self):
+        """Check the nesting (one level: a dataset and the ones under it) and
+        keep each group together in the list: parent first, then its children."""
+        by_id = {d.id: d for d in self.datasets}
+        for d in self.datasets:
+            p = by_id.get(d.parent) if d.parent else None
+            if p is not None and p.parent:            # no deeper nesting
+                p = by_id.get(p.parent)
+            if p is None or p is d:
+                d.parent, d._pobj = None, None
+            else:
+                d.parent, d._pobj = p.id, p
+        kids = {}
+        for d in self.datasets:
+            if d.parent:
+                kids.setdefault(d.parent, []).append(d)
+        order = []
+        for d in self.datasets:
+            if not d.parent:
+                order.append(d)
+                order.extend(kids.get(d.id, []))
+        self.datasets = order
+
+    def children(self, ds_id):
+        return [d for d in self.datasets if d.parent == ds_id]
+
+    def top(self, ds):
+        """The dataset itself, or its parent if it is nested."""
+        return self.get(ds.parent) if ds.parent and self.get(ds.parent) else ds
+
+    @staticmethod
+    def outermost(datasets):
+        """The datasets of the list whose parent is not in the list too: they
+        are the ones to move, so that a group moves once, as a whole."""
+        ids = {d.id for d in datasets}
+        return [d for d in datasets if not d.parent or d.parent not in ids]
+
     def remove(self, ids):
         ids = set(ids)
-        self.datasets = [d for d in self.datasets if d.id not in ids]
+        self.datasets = [d for d in self.datasets if d.id not in ids and d.parent not in ids]
+        self.relink()
 
     def move(self, ids, delta):
-        """Move the datasets with the given ids up (delta<0) or down (delta>0)."""
+        """Move the datasets with the given ids up (delta<0) or down (delta>0).
+        A group moves as a whole among the groups; a nested dataset moves among
+        the other datasets of its group."""
         ids = set(ids)
-        order = list(range(len(self.datasets)))
-        rng = range(len(order)) if delta < 0 else range(len(order) - 1, -1, -1)
-        for _ in range(abs(delta)):
-            for i in rng:
-                j = i + (1 if delta > 0 else -1)
-                if 0 <= j < len(order) and self.datasets[order[i]].id in ids \
-                        and self.datasets[order[j]].id not in ids:
-                    order[i], order[j] = order[j], order[i]
-        self.datasets = [self.datasets[k] for k in order]
+
+        def shift(items, key):
+            order = list(items)
+            rng = range(len(order)) if delta < 0 else range(len(order) - 1, -1, -1)
+            for _ in range(abs(delta)):
+                for i in rng:
+                    j = i + (1 if delta > 0 else -1)
+                    if 0 <= j < len(order) and key(order[i]) in ids \
+                            and key(order[j]) not in ids:
+                        order[i], order[j] = order[j], order[i]
+            return order
+
+        tops = [d for d in self.datasets if not d.parent]
+        tops = shift(tops, lambda d: d.id)
+        out = []
+        for t in tops:
+            out.append(t)
+            kids = [d for d in self.datasets if d.parent == t.id]
+            out.extend(shift(kids, lambda d: d.id) if t.id not in ids else kids)
+        self.datasets = out
+        self.relink()
 
     def duplicate(self, ids):
+        """Copies of the datasets; a group is copied with its nested datasets."""
         new = []
         for ds_id in ids:
             ds = self.get(ds_id)
-            if ds is None:
+            if ds is None or (ds.parent and ds.parent in ids):
                 continue
             c = ds.clone(new_id=self.new_id())
             c.style["label"] = ds.style["label"] + " (copy)"
-            self.datasets.insert(self.index(ds_id) + 1, c)
+            block = [c]
+            for k in self.children(ds.id):
+                kc = k.clone(new_id=self.new_id())
+                kc.parent = c.id
+                block.append(kc)
+            last = max([self.index(ds_id)] + [self.index(k.id) for k in self.children(ds_id)])
+            self.datasets[last + 1:last + 1] = block
             new.append(c.id)
+        self.relink()
         return new
 
     # ------------------------------------------------------------ undo
@@ -327,6 +407,7 @@ class Project:
         self.settings = copy.deepcopy(settings)
         self.datasets = [ds.clone() for ds in datasets]
         self._next_id = next_id
+        self.relink()
 
     # ------------------------------------------------------------ style only
     def style_settings(self):

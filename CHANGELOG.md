@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 - 2026-12-17
+
+**Interoperability with CurveMole** (https://github.com/SebRoLENS/curvemole), the curve-fitting companion developed at LENS.
+- Open a CurveMole project (`.fitproj`, through CurveMole's command line, which must be installed) or a CurveMole analysis export (the exported folder, its `manifest.json` or the folder zipped), from the new *CurveMole* box of the Data tab or **File > Import CurveMole project**. Reads CurveMole's export schema 3 (CurveMole 1.6 and later).
+- Import window: every curve with its items nested under it (data, fit, confidence band, each function, total background, points excluded from the fit, residuals); for each item choose whether to import it and whether to draw it; all the fit parameters with uncertainties and intervals, derived quantities and fit statistics are shown. Options: smooth model curves (dense grid), CurveMole colours, axis labels, excluded points drawn apart.
+- **Nested datasets.** The dataset list shows each curve with its fit and functions indented under it (they can be folded). A nested dataset moves and scales with its curve (offsets add up): separation, waterfall, normalisation, shifts and mouse dragging move a whole group; Ctrl+drag moves only the line under the mouse. Ticking a curve shows or hides its whole group (Ctrl+click: only that line). Unloading and cloning act on whole groups.
+- The *CurveMole* box shows where the selected dataset comes from and the parameters of the selected function.
+- **Reload from CurveMole** updates values after a new fit, keeping the styles chosen in samplot.
+- New plot type **Band** (y ± error as a filled band), used for confidence bands.
+- Example: `examples/curvemole/raman_fits.zip` and `raman_fits.fitproj` (written by CurveMole 1.6.0).
+- `.sam` format version 3: `id` / `parent` keys for nested datasets and a `curvemole` record per dataset; nothing of the import is lost on saving. Older projects still open.
+
+**Waterfall labels.**
+- Text & legend tab, *Each label beside its curve*: instead of the legend box, each visible curve has its label at the right of the graph, at the height of the curve (its right end, top or bottom), with no line sample and no frame. X / Y offsets in points (outside or inside the frame); the labels follow the curves when they are separated, dragged or zoomed, and can themselves be dragged with the mouse. Optionally in the curve colour.
+- The example figures use them.
+
+**One font for the whole graph.**
+- The font family (default **Arial**; Liberation Sans / Arimo, with the same letter widths, where Arial is not installed) is used for every text of the graph, `$...$` math text included: math letters are upright like the text (option: italic), symbols missing from the font come from STIX. Only the sizes differ.
+- The per-text font families and the separate math font set are gone; older projects and styles open with a note if a text had a font of its own.
+
 ## 0.5.0 - 2026-12-17
 
 - **Home button**: it goes back to the ranges written in the Axes tab (it used to autoscale and erase them).
@@ -53,7 +73,7 @@ Robustness against wrong input, tested with a random "monkey" test (`tools/monke
 
 - Each loaded file is a dataset that keeps all its columns. X, Y and Y-error columns can be chosen and changed.
 - Load preview: raw lines coloured by how they are read, parsed table and plot; separator, decimal mark, skipped lines, comment marks, column names and columns can be chosen before loading. Files can be loaded without drawing them (tick). Reload from file, unload.
-- Dataset manager: editable table, add/delete columns and rows, column titles, QtiPlot-style formulas (numpy), clone, new empty dataset.
+- Dataset manager: editable table, add/delete columns and rows, column titles, column formulas (numpy), clone, new empty dataset.
 - Tool tabs above the graph (Data, Dataset manager, Curves, Arrange, Kill data, Axes, Broken axis, Text & legend, Figure & export); the dataset list and the tabs can be hidden (F9, F10).
 - Separation of the selected curves by a value or a percentage of the curve height / X range.
 - Kill data: double-click points to delete them (masked, restorable, saved in the project).

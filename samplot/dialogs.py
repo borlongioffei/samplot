@@ -17,7 +17,6 @@ def _text_group(sec, title, with_text=True, extra=()):
     if with_text:
         fields.append(F(f"{sec}.text", "Text", "str", width=34))
     fields += [
-        F(f"{sec}.family", "Font family", "font", hint="blank = global"),
         F(f"{sec}.size", "Size (pt)", "float", minv=1),
         F(f"{sec}.weight", "Weight", "choice", D.WEIGHTS),
         F(f"{sec}.style", "Style", "choice", D.FONT_STYLES),
@@ -77,9 +76,9 @@ def graph_pages():
             ]),
         ]),
         ("Fonts", 2, [
-            ("Global", [
-                F("fonts.family", "Font family", "font"),
-                F("fonts.mathtext", "Math text ($...$)", "choice", D.MATHTEXT_SETS),
+            ("One font for the whole graph", [
+                F("fonts.family", "Font family", "font", hint="also for $...$ math"),
+                F("fonts.math_italic", "Italic letters in $...$", "bool"),
                 F("fonts.unicode_minus", "Typographic minus sign", "bool"),
             ]),
             ("Sizes (pt)", [
@@ -136,8 +135,14 @@ def graph_pages():
                 F("legend.reverse", "Reverse order", "bool"),
                 F("legend.title", "Title", "str", width=24),
             ]),
+            ("Labels beside the curves (waterfall)", [
+                F("legend.waterfall", "Labels beside the curves", "bool"),
+                F("legend.waterfall_dx", "X offset (pt)", "float",
+                  hint="from the right edge; < 0 inside"),
+                F("legend.waterfall_dy", "Y offset (pt)", "float", hint="label centre above the curve"),
+                F("legend.waterfall_level", "Height of the curve", "choice", D.WATERFALL_LEVEL),
+            ]),
             ("Text", [
-                F("legend.family", "Font family", "font", hint="blank = global"),
                 F("legend.size", "Size (pt)", "float", minv=1),
                 F("legend.title_size", "Title size (pt)", "float", minv=1),
                 F("legend.textcolor", "Text colour", "color"),

@@ -26,7 +26,7 @@ samplot is designed around a simple rule: **one instance, one graph**. A samplot
 
 For the same reason, samplot is not a data-analysis program. Data are treated and prepared elsewhere: fits, background subtraction, peak analysis, whole experimental series. The table, the formulas and the point tools in samplot are only for the last touches (a unit conversion, a normalisation, a spike to remove). A good companion is [**CurveMole**](https://github.com/SebRoLENS/curvemole), free software (GPL-3.0) also developed at LENS. It does interactive curve fitting for spectroscopy, diffraction, kinetics and other x–y data: you build the model on the plot (Gaussian, Lorentzian, Voigt or pseudo-Voigt peaks plus a background), fit a single curve or a series measured against temperature, pressure or time, assess the uncertainty of the parameters, and export the numerical results. It runs on Windows, Linux and macOS.
 
-Then bring the prepared XY data into samplot, and make them shine like gold.
+Then bring the prepared XY data into samplot, and make them shine like gold. Data fitted with CurveMole come in directly, each spectrum with its fit and its functions (see [Working with CurveMole](#working-with-curvemole)).
 
 ## What it does
 
@@ -52,7 +52,7 @@ Then bring the prepared XY data into samplot, and make them shine like gold.
 **Datasets and the dataset manager**
 - Each loaded file is a **dataset**: a table with all the columns of the file. Its curve uses one column as X, one as Y and optionally one as Y error, and you can change this choice at any time.
 - The **Dataset manager** opens the table in its own window, like a spreadsheet, so the graph keeps its place. You can edit any cell (Enter moves to the next row), add or delete columns and rows, give columns a title and choose the X / Y / error columns.
-- **Calculate**: fill a column from a formula, in the style of QtiPlot. `col("A")`, or simply `A`, is column A; `i` is the row number; every numpy function is available (`sin`, `log`, `sqrt`, `gradient`, `cumsum`, `where`, `convolve`, `polyval`, …). Formulas can have several lines, e.g. `m = max(B)` then `B / m`. A preview shows the first results, and the formula is saved with the column.
+- **Calculate**: fill a column from a formula. `col("A")`, or simply `A`, is column A; `i` is the row number; every numpy function is available (`sin`, `log`, `sqrt`, `gradient`, `cumsum`, `where`, `convolve`, `polyval`, …). Formulas can have several lines, e.g. `m = max(B)` then `B / m`. A preview shows the first results, and the formula is saved with the column.
 - **Clone** a dataset to work on a copy (another column as Y, different processing) without loading the file again. **New empty dataset** starts a 2-column table to type values by hand.
 
 ![The table window next to the main window](docs/screenshot_table.png)
@@ -95,16 +95,60 @@ Then bring the prepared XY data into samplot, and make them shine like gold.
 
 **The graph** (tool tabs in the side panel, plus the Graph menu for every detail)
 - Figure size in cm, background colours, margins (automatic or manual).
-- Global font family; separate font, size, weight, style and colour for the title, axis labels, tick numbers, legend and tags. Math text for units and symbols: `Raman shift (cm$^{-1}$)`, `$2\theta$ (deg)`.
+- **One font for the whole graph**: Arial by default, used for the title, axis labels, tick numbers, legend, tags and math text alike; only the sizes differ (plus weight, style and colour of title and labels). Where Arial is not installed (often on Linux), the metric-compatible Liberation Sans or Arimo is used, with the same letter widths. Math text for units and symbols is typeset in the same font: `Raman shift (cm$^{-1}$)`, `$2\theta$ (deg)`.
 - Each axis: range, reversed direction, linear/log/symmetric-log scale, major tick step, minor ticks, tick direction, length, width and colour, mirrored ticks, number format.
 - **Zoom without losing your ranges**: the From / To values of the Axes tab are the ranges of the figure. In the Axes tab the zoom lens of the toolbar sets them from the view; in every other tab zooming is only temporary (e.g. to look closely at a point before deleting it): the project and the export keep the ranges of the Axes tab, and the **Home** button always goes back to them.
 - **Broken axes**: up to 3 breaks on X and/or Y. For each break you give where it starts and where it ends: those values are left out, and the rest of the axis range (the one of the Axes tab, or automatic) is drawn in pieces. You set the piece widths (by range, equal or custom ratios) and the gap. The break marks can be a single or double slash, with their size, angle, line width and colour; you can also hide the inner frame lines and choose ticks on the inner sides. The axis labels stay centred on the whole graph.
-- Frame, grid; legend position (also outside the plot, or dragged with the mouse), columns, order, fonts, frame.
+- Frame, grid; legend position (also outside the plot, or dragged with the mouse), columns, order, size, frame.
+- **Waterfall labels** (Text & legend tab, *Each label beside its curve*): instead of the legend box, every curve gets its label at the right of the graph, at the height of the curve, with no line sample and no frame. The labels keep their distance from the graph (X and Y offsets in points, set in the tab or by dragging a label with the mouse) and follow the curves, so when you change the separation they stay spaced exactly like the curves. Their height can be taken at the right end of each curve, at its top or at its bottom; they can be written in the curve colour.
 - Toolbar zoom/pan; the zoomed range becomes the axis range.
 
 ![Broken axis tab](docs/screenshot_broken.png)
 
 <p align="center"><sub>Broken X axis: the Broken axis tab shows every setting of the breaks, gap and marks.</sub></p>
+
+![Text & legend tab: labels beside the curves](docs/screenshot_labels.png)
+
+<p align="center"><sub>Waterfall labels: each label beside its curve, at a fixed distance from the graph, in the same font as the whole figure. Change the separation and they stay spaced like the curves.</sub></p>
+
+## Working with CurveMole
+
+[CurveMole](https://github.com/SebRoLENS/curvemole) and samplot are companions, both developed at LENS: CurveMole fits the data, samplot turns them into the figure. samplot opens CurveMole's analyses directly, with every spectrum and every function of its fit.
+
+**What samplot opens** (Data tab, *CurveMole* box > **Open CurveMole project...**, or **File > Import CurveMole project...**):
+- a **CurveMole project** (`.fitproj`). samplot asks CurveMole itself to export it (CurveMole's command line, `curvemole export`), so CurveMole must be installed: the `curvemole` command, the CurveMole AppImage, or CurveMole installed in the same Python. If samplot does not find it, it asks you where it is and remembers it. You can also set the environment variable `SAMPLOT_CURVEMOLE` to the program to use;
+- a **CurveMole analysis export**, with or without CurveMole installed: the folder that CurveMole writes with *File > Export analysis bundle* (choose its `manifest.json`, or any file inside it), or the same folder zipped (`.zip`).
+
+samplot reads CurveMole's export format, schema 3 (CurveMole 1.6 and later): the tables `python/observations.csv`, `components.csv`, `curves.csv`, `model_grid*.csv`, `peaks.csv`, `fit_statistics.csv` and `fit_results.csv`. They are joined by CurveMole's identifiers, never by names or x values. The functions are drawn with CurveMole's plot-ready values, exactly as in CurveMole's figures.
+
+**The import window** lists every curve of the analysis with its items nested under it. For each item you choose whether it is imported and whether it is drawn; the details of the selected item (all the fit parameters with their uncertainties and intervals, R², χ²) are shown below the list.
+
+![The CurveMole import window](docs/screenshot_curvemole_import.png)
+
+| Item | What it is | Drawn as |
+|---|---|---|
+| **Data** (the curve itself) | the measured points (CurveMole's current data, after its transformations), with all their columns in the table: x, y, σ, weights, the model, residuals, original values, ... | dots in the curve's colour; the points excluded from the fit are hidden here (restorable) |
+| **Fit** | the total model; it is called *Fit* only if the fit is up to date, otherwise *Model (not fitted)* or *Model (outdated)* | green line, on CurveMole's dense grid (smooth) or on the data points |
+| **Confidence band** | the model ± its confidence interval (only for fits that are up to date) | filled band (new plot type *Band*), not drawn at first |
+| **each function** of the model | peaks, background, ... with their fit parameters (value ± standard error, interval) and derived quantities (area, FWHM) | dashed lines in CurveMole's colours; background functions dotted grey; multiply / divide / convolve operands are not drawn at first (they are not on the scale of the data) |
+| **Background (total)** | when the model has more than one background function | dotted grey line |
+| **Excluded from fit** | the points masked in CurveMole | grey × |
+| **Residual** | data − fit | not drawn at first: show it and give it a Y offset to put it under the curve |
+
+Options: smooth model curves (CurveMole's dense grid), CurveMole's colours, axis labels from CurveMole, the excluded points hidden in the data and drawn apart.
+
+**In the dataset list** every curve keeps its fit and functions **nested under it** (fold them with the arrow). Each of them is a normal samplot dataset, so everything can be chosen for each function: colour, line style and width, markers, legend entry, opacity, drawing order, its table... and the selected one shows its CurveMole parameters in the *CurveMole* box of the Data tab.
+
+![Curves from CurveMole, with their functions nested](docs/screenshot_curvemole.png)
+
+- **A group moves as a whole.** The offsets and scale factor of a curve apply to everything nested under it, so separation, waterfall, normalisation, shifts and dragging with the mouse keep the fit on its data. A nested dataset can still have offsets of its own, which add to those of its curve: hold **Ctrl** while dragging to move only the line under the mouse.
+- **Ticks.** Ticking or unticking a curve shows or hides its whole group; **Ctrl+click** on a tick changes only that line.
+- Unloading or cloning a curve unloads or clones it with its functions.
+- **Reload from CurveMole** (or *Reload from file*) reads the CurveMole project or export again, for example after a new fit, and updates the values of every curve and function, **keeping the styles chosen in samplot**. New functions are added; functions no longer in CurveMole are left as they are and listed.
+
+**Nothing is lost when you save.** The `.sam` project keeps the nesting, the full tables, the styles and, for each dataset, where it comes from in CurveMole: project, curve and function identifiers, fit state, function type, parameters with uncertainties and the fit statistics (see [Project files](#project-files-sam)). A saved project opens and draws without CurveMole and without the original files; they are needed only to reload.
+
+To try it: open `examples/curvemole/raman_fits.zip` (a CurveMole 1.6 export of three synthetic Raman spectra, each fitted with a linear background and two Lorentzian bands), or `examples/curvemole/raman_fits.fitproj` if CurveMole is installed.
 
 ## Figures ready for publication
 
@@ -123,7 +167,7 @@ What makes the exported files suitable for journals and theses:
 - **What you see is what you get.** The canvas on screen and the exported file are drawn by the same code from the same settings. View > Zoom 100% shows the figure at real size.
 - **Vector output.** PDF, SVG and EPS keep lines and text sharp at any magnification. PNG is rendered at the resolution you choose (e.g. 600 dpi or more for line art).
 - **Embedded, editable fonts.** PDF and EPS files embed the fonts as subsetted TrueType (Type 42), not Type 3 bitmap fonts, which some submission systems flag. The text stays text: selectable, searchable and editable in Inkscape or Illustrator.
-- **Scientific typography.** Any installed font, math in a LaTeX-like (Computer Modern) or Times-like (STIX) font, proper sub/superscripts and Greek letters, and a true minus sign (−).
+- **Scientific typography.** One font everywhere (Arial by default, any installed font on request): math text is typeset with the same font as the rest, letters upright like the text (italic on request), with proper sub/superscripts, Greek letters and a true minus sign (−); symbols missing from the font come from the matching STIX font.
 - **Usual axis conventions.** Ticks inside or outside, on all four sides, minor ticks, round tick steps, scientific notation, reversed axes, logarithmic scales, and broken axes with standard break marks.
 - **Clean files.** Exact page size or cropped to the content, transparent background, document properties (title, author, subject, keywords). Very dense curves can be rasterised individually, which keeps PDF files small while axes and text stay vector.
 - **Traceable data.** Offsets, scale factors and deleted points are kept separate from the data values, shown in the program and saved in the project. Calculated columns keep their formulas. The project file is plain text and contains the full tables at full precision together with every setting. A figure can be regenerated identically years later, kept under version control, or deposited together with the data of a paper.
@@ -180,7 +224,7 @@ samplot spectrum_*.txt                  # open the load preview with these files
 samplot examples/pressure_series.sam    # open a project
 ```
 
-1. **Data tab > Load files** (Ctrl+L): check the preview, adjust the format if needed, untick the files you only want in memory, then click Load.
+1. **Data tab > Load files** (Ctrl+L): check the preview, adjust the format if needed, untick the files you only want in memory, then click Load. Data fitted with CurveMole: **Data tab > Open CurveMole project**.
 2. **Dataset manager tab**: the table opens in its own window; edit it, choose the X / Y / error columns, compute new columns with Calculate, clone datasets.
 3. **Curves tab**: type, colour, line, markers and tag of the selected datasets (double-click a dataset for all its properties).
 4. **Arrange tab**: separate the selected curves by a value or a %, or choose a drag mode (X, Y, XY) and move curves with the mouse.
@@ -198,10 +242,12 @@ samplot examples/pressure_series.sam    # open a project
 | Move a point | Move data points tab, Move (only Y / only X / free), then drag the dot |
 | Edit a table cell | double-click it in the table window (Enter: next row, Tab: next column) |
 | Move the legend | drag it with the mouse |
+| Move the waterfall labels | drag one of them: they all move, and the offsets are written in the Text & legend tab |
 | Zoom / pan | toolbar at the bottom left: in the Axes tab it sets the ranges, in the other tabs it is temporary |
 | Back to the ranges of the Axes tab | Home button of the toolbar |
 | Automatic ranges | Autoscale X / Y (Axes tab) or Ctrl+R |
-| Show / hide a dataset | click its ✓ in the list, or Space |
+| Show / hide a dataset | click its ✓ in the list, or Space (a curve with nested functions: the whole group; Ctrl+click: only that line) |
+| Move a nested function on its own | Ctrl + drag it (without Ctrl the whole group moves) |
 | Dataset properties | double-click in the list, or Enter |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 | Resize the side panel, list and graph | drag the dividers (remembered at the next start) |
@@ -222,6 +268,7 @@ text = "Raman shift (cm$^{-1}$)"
 size = 9.0
 
 [dataset]
+id = 1
 column_names = ["A", "B"]
 column_titles = ["shift(cm-1)", "intensity(counts)"]
 x_col = 0
@@ -245,6 +292,23 @@ y_offset = 2200.0
 
 Values use JSON notation (`"text"`, numbers, `true`/`false`, `null` = automatic). Each `[dataset]` section is followed by its `[data]` block, which holds the complete table at full precision. `x_col`, `y_col` and `err_col` say which columns are drawn (`-1` = row number / no error). `excluded` lists the rows deleted on the graph, and `formulas` the calculated columns. Unknown keys are ignored with a warning, and missing keys take their default value.
 
+**Nested datasets and CurveMole** (format version 3, samplot 0.6). `id` identifies a dataset in the file; `parent` nests it under the dataset with that id (its offsets then add to those of the parent). A dataset imported from CurveMole has a `curvemole` record:
+
+```ini
+[dataset]
+id = 5
+parent = 1
+...
+curvemole = {"source": "/home/me/fits/raman_fits.fitproj", "project": "Raman fits", "curvemole_version": "1.6.0", "curve_id": "curve_0f03cfec3d26", "curve": "0.5 GPa", "role": "component", "state": "Fitted", "fit_current": true, "component_id": "component_8a1e...", "component": "Band A", "function_id": "lorentzian", "function": "Lorentzian", "composition": "add", "is_background": false, "parameters": [{"name": "center", "value": 401.53, "se": 0.043, ...}, ...], "derived": [{"quantity": "FWHM", "value": 10.24, "se": 0.13}], ...}
+label = "0.5 GPa: Band A + background"
+kind = "line"
+linestyle = "--"
+```
+
+`role` is `data`, `fit`, `band`, `background`, `component`, `masked` or `residual`. The record keeps everything samplot knows of the item: what it is in CurveMole, the fit state, the parameters with their standard errors and intervals, the derived quantities and, for the fit, its statistics. Projects of earlier versions still open.
+
+Also new in format 3: `[fonts]` has a single `family` for the whole graph (the per-text `family` keys and `fonts.mathtext` of older files are dropped when they are opened) and `math_italic`; `[legend]` has `waterfall`, `waterfall_dx`, `waterfall_dy` (points) and `waterfall_level` (`end`, `max`, `min`) for the labels beside the curves.
+
 ## For developers
 
 | File | Content |
@@ -253,6 +317,8 @@ Values use JSON notation (`"text"`, numbers, `true`/`false`, `null` = automatic)
 | `samplot/model.py` | `Project` (settings + datasets) and `Dataset` (table of columns + style) |
 | `samplot/dataio.py` | text-table reader with explicit or automatic format options |
 | `samplot/importer.py` | load dialog with live preview |
+| `samplot/curvemole.py` | reading CurveMole projects and analysis exports (schema 3), and the datasets they become |
+| `samplot/cmimport.py` | the CurveMole import window |
 | `samplot/sheet.py` | table window and formula evaluation |
 | `samplot/projectio.py` | plain-text project files |
 | `samplot/render.py` | draws a project on a matplotlib figure (also broken axes); used for screen and export |

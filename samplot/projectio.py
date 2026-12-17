@@ -15,9 +15,12 @@ Layout of a project file::
     size = 10.0
 
     [dataset]                     <- one per curve, in plotting order
+    id = 3
+    parent = 1                    <- nested under dataset 1 (e.g. a fit function)
     label = "sample at 5 GPa"
     kind = "line"
     y_offset = 1500.0
+    curvemole = {...}             <- where a CurveMole curve or function comes from
     ...
     [data]                        <- the numbers of the dataset just above
     # x y [yerr]
@@ -49,11 +52,14 @@ HEADER = """\
 # columns listed in "column_names" (x_col / y_col / err_col say which are drawn;
 # -1 = row number / none), unshifted.  "excluded" lists the 0-based rows
 # deleted on the graph (they are not drawn); "formulas" the calculated columns.
+# "parent" nests a dataset under the one with that "id": it then moves and
+# scales with it (offsets add up).  "curvemole" records the CurveMole curve,
+# function and fit parameters a dataset was imported from.
 """
 
 
-TABLE_KEYS = ("id", "points", "excluded", "column_names", "column_titles", "x_col", "y_col",
-              "err_col", "formulas")
+TABLE_KEYS = ("id", "parent", "points", "excluded", "column_names", "column_titles", "x_col",
+              "y_col", "err_col", "formulas")
 
 
 def _strlist(v):
@@ -82,11 +88,14 @@ def project_to_text(project, include_data=True, sections=None):
         _write_section(out, sec, project.settings[sec])
     if include_data:
         for ds in project.datasets:
-            values = {"id": ds.id, "points": ds.npoints, "column_names": ds.names,
+            values = {"id": ds.id}
+            if ds.parent:
+                values["parent"] = ds.parent
+            values.update({"points": ds.npoints, "column_names": ds.names,
                       "column_titles": ds.titles, "x_col": ds.xcol, "y_col": ds.ycol,
                       "err_col": ds.ecol, "formulas": ds.formulas,
-                      "excluded": list(ds.excluded)}
-            values.update(ds.meta)
+                      "excluded": list(ds.excluded)})
+            values.update({k: v for k, v in ds.meta.items() if k != "curvemole" or v})
             values.update(ds.style)
             _write_section(out, "dataset", values)
             out.append("[data]")
@@ -174,13 +183,32 @@ def _int(v, default):
 
 
 def migrate_settings(settings):
-    """Settings written by samplot 0.4 and older: a broken axis was given as
-    2 or 3 pieces (x_n, x1_min, x1_max, ...).  They become the axis range plus
-    the breaks between the pieces.  Returns notes for the user."""
+    """Settings written by older samplot versions.  Returns notes for the user.
+
+    - 0.5 and older: a font family for each text and a separate font set for
+      math text.  Now one font is used for the whole graph: these keys are
+      dropped (with a note if a text had a font of its own).
+    - 0.4 and older: a broken axis was given as 2 or 3 pieces (x_n, x1_min,
+      x1_max, ...).  They become the axis range plus the breaks between the
+      pieces."""
+    notes = []
+    fonts = settings.get("fonts")
+    glob = fonts.get("family") if isinstance(fonts, dict) else None
+    if isinstance(fonts, dict):
+        fonts.pop("mathtext", None)
+    own = set()
+    for sec in ("title", "xlabel", "ylabel", "legend"):
+        part = settings.get(sec)
+        if isinstance(part, dict) and "family" in part:
+            fam = part.pop("family")
+            if isinstance(fam, str) and fam.strip() and fam.strip() != glob:
+                own.add(fam.strip())
+    if own:
+        notes.append(f"one font is now used for the whole graph ({glob or 'default'}): "
+                     f"the fonts of single texts ({', '.join(sorted(own))}) are not used")
     B = settings.get("broken")
     if not isinstance(B, dict):
-        return []
-    notes = []
+        return notes
 
     def num(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -231,6 +259,7 @@ def project_from_text(text):
     unknown = merge_settings(project.settings, settings)
     warnings.extend(f"unknown setting '{u}' ignored" for u in unknown)
     warnings.extend(schema.sanitize_settings(project.settings))
+    id_map, parents = {}, []
     for n, (values, rows) in enumerate(datasets, 1):
         name = f"dataset {n} ('{values.get('label', '?')}')"
         if not rows:
@@ -262,6 +291,9 @@ def project_from_text(text):
                 meta[k] = str(meta[k])
         if "format" in meta and not isinstance(meta["format"], dict):
             meta["format"] = None
+        if "curvemole" in meta and not isinstance(meta["curvemole"], dict):
+            warnings.append(f"{name}: 'curvemole' must be a {{...}} record; ignored")
+            meta["curvemole"] = None
         excluded = values.get("excluded") or []
         if not isinstance(excluded, list) or \
                 not all(isinstance(i, int) and not isinstance(i, bool) for i in excluded):
@@ -277,12 +309,22 @@ def project_from_text(text):
             xcol, ycol, ecol = 0, 1, (2 if ncol >= 3 else -1)
         formulas = values.get("formulas")
         formulas = {str(a): str(b) for a, b in formulas.items()} if isinstance(formulas, dict) else {}
-        ds = Dataset(style=style, meta=meta, ds_id=_int(values.get("id", 0), 0),
+        file_id = _int(values.get("id", 0), 0)
+        ds = Dataset(style=style, meta=meta, ds_id=file_id,
                      excluded=excluded, columns=list(arr.T),
                      names=_strlist(values.get("column_names")),
                      titles=_strlist(values.get("column_titles")), xcol=xcol, ycol=ycol, ecol=ecol,
                      formulas=formulas)
-        project.add_dataset(ds, assign_color=not style.get("color"))
+        project.add_dataset(ds, assign_color=not style.get("color"), relink=False)
+        if file_id and file_id not in id_map:
+            id_map[file_id] = ds.id
+        parents.append((ds, _int(values.get("parent", 0), 0)))
+    for ds, file_parent in parents:         # ids may have been renumbered
+        ds.parent = id_map.get(file_parent) if file_parent else None
+        if file_parent and ds.parent is None:
+            warnings.append(f"dataset '{ds.label}': its parent (id {file_parent}) is not in "
+                            "the file; it is no longer nested")
+    project.relink()
     return project, warnings
 
 
