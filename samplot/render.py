@@ -1,0 +1,683 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Samuele Fanetti
+# This file is part of samplot (https://github.com/borlongioffei/samplot).
+"""Draw a Project on a matplotlib Figure.
+
+The same function is used for the screen canvas and for export, so the
+exported file looks exactly like the screen.
+
+A graph is a grid of "pieces" (matplotlib Axes).  Normally there is one
+piece; with a broken X and/or Y axis there are up to 3 x 3 pieces that share
+their ranges by row / column.  The title and the legend belong to the
+"main" axes, which covers the whole grid (it is the single piece when the
+axes are not broken, an invisible frame otherwise).
+"""
+
+import math
+import re
+
+import matplotlib
+import numpy as np
+from matplotlib import ticker
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.path import Path
+from matplotlib.text import Text
+from matplotlib.transforms import (Bbox, IdentityTransform, ScaledTranslation,
+                                   blended_transform_factory)
+
+from . import defaults as D
+
+CM = 1 / 2.54
+RASTER_FORMATS = ("png", "jpg", "jpeg", "tif", "tiff", "webp", "raw", "rgba")
+MAX_PIXELS = 2.5e8           # about 1 GB of memory for the image
+MPL_VERSION = tuple(int(v) for v in re.findall(r"\d+", matplotlib.__version__)[:2])
+
+
+class RenderResult:
+    def __init__(self, pieces, main, broken):
+        self.pieces = pieces            # rows x columns of Axes (top row first)
+        self.axes = [a for row in pieces for a in row]
+        self.ax = pieces[-1][0]         # bottom-left piece
+        self.main = main                # title / legend axes
+        self.broken = broken
+        self.legend = None
+        self.artists = {}    # dataset id -> list of artists (moved when dragging)
+        self.curves = {}     # dataset id -> (x, y, mode, base, index) for picking
+        self.notes = []      # messages for the status bar
+
+    def piece_at(self, px, py):
+        """Piece containing the display point, or None."""
+        for a in self.axes:
+            if a.bbox.contains(px, py):
+                return a
+        return None
+
+
+def apply_rc(settings):
+    """Global font settings (matplotlib reads them when text is created)."""
+    f = settings["fonts"]
+    rc = matplotlib.rcParams
+    rc["font.family"] = f["family"] or "sans-serif"
+    rc["mathtext.fontset"] = f["mathtext"]
+    if f["mathtext"] == "custom":
+        fam = f["family"] or "sans"
+        rc["mathtext.rm"] = fam
+        rc["mathtext.it"] = fam + ":italic"
+        rc["mathtext.bf"] = fam + ":bold"
+    rc["axes.unicode_minus"] = bool(f["unicode_minus"])
+
+
+_MATH_OK = {}
+
+
+def math_ok(s):
+    """False if s contains $...$ math text that matplotlib cannot typeset
+    (such text is then shown literally instead of stopping the drawing)."""
+    if not isinstance(s, str) or s.replace("\\$", "").count("$") < 2:
+        return True
+    if s not in _MATH_OK:
+        try:
+            from matplotlib.mathtext import MathTextParser
+            MathTextParser("path").parse(s)
+            _MATH_OK[s] = True
+        except Exception:
+            _MATH_OK[s] = False
+    return _MATH_OK[s]
+
+
+def _guard(res, text, where):
+    """Keyword arguments for a text: plain text if its math is invalid."""
+    if math_ok(text):
+        return {}
+    res.notes.append(f"invalid math text in {where} (shown as typed)")
+    return {"parse_math": False}
+
+
+def text_kw(sec):
+    kw = dict(fontsize=sec["size"], fontweight=sec["weight"],
+              fontstyle=sec["style"], color=sec["color"])
+    if sec.get("family"):
+        kw["fontfamily"] = sec["family"]
+    return kw
+
+
+class SafeMultipleLocator(ticker.MultipleLocator):
+    """MultipleLocator that falls back to automatic ticks if the step would
+    produce an absurd number of ticks (e.g. after zooming out a lot)."""
+
+    def __init__(self, step):
+        super().__init__(step)
+        self._step = step
+
+    def tick_values(self, vmin, vmax):
+        if not np.isfinite(vmin) or not np.isfinite(vmax) \
+                or abs(vmax - vmin) / self._step > 400:
+            return ticker.AutoLocator().tick_values(vmin, vmax)
+        return super().tick_values(vmin, vmax)
+
+
+# ------------------------------------------------------------------ broken axes
+def segments(settings, a):
+    """Validated pieces [(lo, hi), ...] of axis a ("x"/"y"), or None if not broken."""
+    B = settings["broken"]
+    if not B[f"{a}_on"]:
+        return None
+    segs = []
+    for k in range(1, int(B[f"{a}_n"]) + 1):
+        lo, hi = B[f"{a}{k}_min"], B[f"{a}{k}_max"]
+        if lo is None or hi is None or float(lo) == float(hi):
+            continue
+        segs.append((min(float(lo), float(hi)), max(float(lo), float(hi))))
+    return segs if len(segs) >= 2 else None
+
+
+def _ratios(B, a, segs, scale):
+    mode = B[f"{a}_size"]
+    if mode == "equal":
+        return [1.0] * len(segs)
+    if mode == "custom":
+        try:
+            vals = [float(v) for v in re.split(r"[\s,;]+", str(B[f"{a}_ratios"]).strip()) if v]
+            if len(vals) >= len(segs) and all(v > 0 for v in vals[:len(segs)]):
+                return vals[:len(segs)]
+        except ValueError:
+            pass
+        return [1.0] * len(segs)
+    out = []
+    for lo, hi in segs:
+        if scale == "log" and lo > 0:
+            out.append(math.log10(hi) - math.log10(lo))
+        else:
+            out.append(hi - lo)
+    return [max(v, 1e-12) for v in out]
+
+
+def _space(gap_pct, n):
+    """GridSpec wspace/hspace giving a gap of gap_pct % of the total size."""
+    g = max(0.0, float(gap_pct)) / 100.0
+    return g * n / max(1e-6, 1.0 - (n - 1) * g)
+
+
+def _break_marks(res, B, frame_vis):
+    style = B["mark"]
+    if style == "none":
+        return
+    th = math.radians(float(B["mark_angle"]))
+    ncols, nrows = len(res.pieces[0]), len(res.pieces)
+
+    def marker(across_horizontal):
+        # one or two short lines making angle th with the frame line they cross
+        if across_horizontal:
+            v = (math.cos(th), math.sin(th))
+            shift = (0.45, 0.0)
+        else:
+            v = (math.sin(th), math.cos(th))
+            shift = (0.0, 0.45)
+        offs = [(0.0, 0.0)] if style == "slash" else [(-shift[0], -shift[1]), shift]
+        verts, codes = [], []
+        for ox, oy in offs:
+            verts += [(ox - v[0], oy - v[1]), (ox + v[0], oy + v[1])]
+            codes += [Path.MOVETO, Path.LINETO]
+        return Path(verts, codes)
+
+    kw = dict(markersize=float(B["mark_size"]), linestyle="none", color=B["mark_color"],
+              mec=B["mark_color"], mew=float(B["mark_width"]), clip_on=False, zorder=30)
+    mx, my = marker(True), marker(False)
+    for r in range(nrows):
+        for c in range(ncols):
+            ax = res.pieces[r][c]
+            vis = frame_vis[(r, c)]
+            pts_x, pts_y = [], []                    # marks across horizontal / vertical lines
+            if c < ncols - 1:                        # break on the right edge
+                pts_x += [(1, 0)] * vis["bottom"] + [(1, 1)] * vis["top"]
+            if c > 0:                                # break on the left edge
+                pts_x += [(0, 0)] * vis["bottom"] + [(0, 1)] * vis["top"]
+            if r < nrows - 1:                        # break on the bottom edge
+                pts_y += [(0, 0)] * vis["left"] + [(1, 0)] * vis["right"]
+            if r > 0:                                # break on the top edge
+                pts_y += [(0, 1)] * vis["left"] + [(1, 1)] * vis["right"]
+            for pts, mk in ((pts_x, mx), (pts_y, my)):
+                if pts:
+                    ax.plot([p[0] for p in pts], [p[1] for p in pts], marker=mk,
+                            transform=ax.transAxes, **kw)
+
+
+# ------------------------------------------------------------------ layout
+def _set_layout(fig, F, broken):
+    mode = F["layout"]
+    if broken and mode == "constrained":
+        mode = "tight"                   # gaps between pieces are set by samplot
+    if hasattr(fig, "set_layout_engine"):              # matplotlib >= 3.6
+        if mode == "tight":
+            fig.set_layout_engine("tight", pad=float(F["pad"]))
+        elif mode == "constrained":
+            fig.set_layout_engine("constrained")
+        else:
+            fig.set_layout_engine(None)
+    else:                                              # older matplotlib
+        fig.set_constrained_layout(mode == "constrained")
+        fig.set_tight_layout({"pad": float(F["pad"])} if mode == "tight" else False)
+    if mode == "manual":
+        fig.subplots_adjust(left=F["left"], right=F["right"],
+                            bottom=F["bottom"], top=F["top"])
+
+
+def _minus(s, settings):
+    return s.replace("-", "−") if settings["fonts"]["unicode_minus"] else s
+
+
+def _setup_ticks(ax, which, A, settings, low_outer, high_outer, inner_ticks):
+    """Scale, locators, number format and tick marks of one axis of one piece.
+
+    low_outer / high_outer: whether the bottom/left and top/right sides of
+    this piece are outer sides of the whole graph."""
+    axis = ax.xaxis if which == "x" else ax.yaxis
+    scale = A["scale"]
+    (ax.set_xscale if which == "x" else ax.set_yscale)(scale)
+
+    if scale == "linear":
+        step = A["major_step"]
+        if step is not None and float(step) > 0:
+            axis.set_major_locator(SafeMultipleLocator(float(step)))
+        if A["minor"] == "auto":
+            axis.set_minor_locator(ticker.AutoMinorLocator())
+        elif A["minor"] == "none":
+            axis.set_minor_locator(ticker.NullLocator())
+        else:
+            axis.set_minor_locator(ticker.AutoMinorLocator(int(A["minor"])))
+    elif A["minor"] == "none":
+        axis.set_minor_locator(ticker.NullLocator())
+
+    fmt = A["format"]
+    dec = max(0, int(A["decimals"]))
+    if fmt == "fixed":
+        axis.set_major_formatter(ticker.FuncFormatter(
+            lambda v, p, d=dec: _minus(f"{v:.{d}f}", settings)))
+    elif scale == "linear":
+        if fmt == "plain":
+            f = ticker.ScalarFormatter(useOffset=False)
+            f.set_scientific(False)
+            axis.set_major_formatter(f)
+        elif fmt == "sci":
+            f = ticker.ScalarFormatter(useMathText=True)
+            f.set_powerlimits((0, 0))
+            axis.set_major_formatter(f)
+    elif fmt == "plain":
+        axis.set_major_formatter(ticker.FuncFormatter(
+            lambda v, p: _minus(f"{v:g}", settings)))
+    axis.get_offset_text().set_fontsize(A["labelsize"])
+    axis.get_offset_text().set_color(A["labelcolor"])
+
+    ax.tick_params(axis=which, which="both", direction=A["direction"],
+                   color=A["tickcolor"], labelcolor=A["labelcolor"],
+                   labelsize=A["labelsize"])
+    ax.tick_params(axis=which, which="major", length=A["major_length"], width=A["major_width"])
+    ax.tick_params(axis=which, which="minor", length=A["minor_length"], width=A["minor_width"])
+    show, mirror = bool(A["show_labels"]), bool(A["mirror"])
+    low = low_outer or inner_ticks
+    high = (high_outer and mirror) or (not high_outer and inner_ticks)
+    if which == "x":
+        ax.tick_params(axis="x", which="both", bottom=low, top=high,
+                       labelbottom=show and low_outer, labeltop=False)
+    else:
+        ax.tick_params(axis="y", which="both", left=low, right=high,
+                       labelleft=show and low_outer, labelright=False)
+
+
+def _limits(ax, which, A):
+    get_lim = ax.get_xlim if which == "x" else ax.get_ylim
+    set_lim = ax.set_xlim if which == "x" else ax.set_ylim
+    lo, hi = A["min"], A["max"]
+    if lo is not None or hi is not None:
+        cur = get_lim()
+        lo = cur[0] if lo is None else float(lo)
+        hi = cur[1] if hi is None else float(hi)
+        if lo != hi:
+            set_lim(lo, hi)
+    inverted = ax.xaxis_inverted() if which == "x" else ax.yaxis_inverted()
+    if A["invert"] and not inverted:
+        (ax.invert_xaxis if which == "x" else ax.invert_yaxis)()
+
+
+# ------------------------------------------------------------------ datasets
+def _plot_dataset(ax, ds, mode="normal", draw_tag=True, dot=5.0):
+    """mode: normal | kill (dots joined by lines, for deleting points) | dim"""
+    s = ds.style
+    x, y, yerr = (_finite(a) for a in (ds.plot_x(), ds.plot_y(), ds.plot_yerr()))
+    color = s["color"] or "black"
+    alpha = float(s["alpha"]) * (0.25 if mode == "dim" else 1.0)
+    z = float(s["zorder"]) + (5 if mode == "kill" else 0)
+    common = dict(color=color, alpha=alpha, zorder=z)
+    line_kw = dict(linestyle=s["linestyle"], linewidth=float(s["linewidth"]))
+    mfc = color if s["marker_fill"] == "full" else "none"
+    mark_kw = dict(marker=s["marker"], markersize=float(s["markersize"]),
+                   markerfacecolor=mfc, markeredgecolor=color,
+                   markeredgewidth=float(s["markeredgewidth"]),
+                   markevery=max(1, int(s["markevery"])))
+    kind = s["kind"]
+    base = float(s["baseline"]) * float(s["y_scale"]) + float(s["y_offset"])
+    arts, pick = [], "line"
+    if mode == "kill":
+        (h,) = ax.plot(x, y, linestyle="-", linewidth=max(0.6, 0.6 * float(s["linewidth"])),
+                       marker="o", markersize=dot, markerfacecolor=color,
+                       markeredgecolor="white", markeredgewidth=0.5, **common)
+        arts.append(h)
+        pick = "points"
+    elif kind == "scatter":
+        (h,) = ax.plot(x, y, linestyle="None", **mark_kw, **common)
+        arts.append(h)
+        pick = "points"
+    elif kind == "line+markers":
+        (h,) = ax.plot(x, y, **line_kw, **mark_kw, **common)
+        arts.append(h)
+    elif kind == "steps":
+        (h,) = ax.plot(x, y, drawstyle="steps-" + s["step_where"], marker="None",
+                       **line_kw, **common)
+        arts.append(h)
+    elif kind == "sticks":
+        ls = s["linestyle"] if s["linestyle"] != "None" else "-"
+        lc = ax.vlines(x, base, y, colors=color, linestyles=ls,
+                       linewidth=float(s["linewidth"]), alpha=alpha, zorder=z)
+        arts.append(lc)
+        h = Line2D([], [], color=color, linestyle=ls, linewidth=float(s["linewidth"]),
+                   alpha=alpha)
+        pick = "sticks"
+    elif kind == "area":
+        poly = ax.fill_between(x, base, y, color=color, linewidth=0,
+                               alpha=float(s["fill_alpha"]) * alpha, zorder=z)
+        arts.append(poly)
+        h = poly
+        if s["linestyle"] != "None" and float(s["linewidth"]) > 0:
+            (edge,) = ax.plot(x, y, marker="None", **line_kw, **common)
+            arts.append(edge)
+            h = (poly, edge)
+    else:                                   # "line"
+        (h,) = ax.plot(x, y, marker="None", **line_kw, **common)
+        arts.append(h)
+
+    if yerr is not None and s["show_errors"] and mode != "kill":
+        eb = ax.errorbar(x, y, yerr=yerr, fmt="none", ecolor=color,
+                         elinewidth=float(s["elinewidth"]), capsize=float(s["capsize"]),
+                         alpha=alpha, zorder=z)
+        arts.extend(eb.get_children())
+
+    if s["tag"] and draw_tag:
+        xt, yt = tag_position(ds)
+        dx_pt = {"left": 4, "center": 0, "right": -4}[s["tag_ha"]]
+        tr = ax.transData + ScaledTranslation(dx_pt / 72, 0, ax.figure.dpi_scale_trans)
+        kw = {} if math_ok(s["tag"]) else {"parse_math": False}
+        t = SafeText(xt, yt, s["tag"], transform=tr, ha=s["tag_ha"], va="center",
+                     color=s["tag_color"] or color, fontsize=float(s["tag_size"]),
+                     zorder=z + 0.1, clip_on=False, alpha=1.0 if mode != "dim" else 0.4, **kw)
+        ax.add_artist(t)
+        arts.append(t)
+
+    if s["rasterized"]:
+        for a in arts:
+            a.set_rasterized(True)
+    return arts, h, (x, y, pick, base, ds.kept_index())
+
+
+class SafeText(Text):
+    """A curve tag.  It is not drawn when its point lies outside the plotted
+    range (the curve is not visible there, e.g. after zooming in): such a tag
+    would float beside the graph and spoil the automatic margins.  A small
+    overhang on the sides is allowed, for tags placed as a column next to the
+    frame.  Far-away tags are also a problem for some FreeType versions."""
+
+    def _hidden(self):
+        try:
+            x, y = self.get_transform().transform(self.get_unitless_position())
+        except Exception:
+            return True
+        if not (np.isfinite(x) and np.isfinite(y)):
+            return True
+        fb = self.figure.bbox
+        if abs(x) > 5 * fb.width + 2000 or abs(y) > 5 * fb.height + 2000:
+            return True
+        a = self.axes.bbox
+        tx, ty = 0.25 * a.width + 2, 0.05 * a.height + 2
+        return x < a.x0 - tx or x > a.x1 + tx or y < a.y0 - ty or y > a.y1 + ty
+
+    def draw(self, renderer):
+        if not self._hidden():
+            super().draw(renderer)
+
+    def get_window_extent(self, renderer=None, dpi=None):
+        if self._hidden():
+            a = self.axes.bbox
+            return Bbox([[a.x0, a.y0], [a.x0, a.y0]])
+        return super().get_window_extent(renderer, dpi)
+
+
+def _finite(a):
+    """Infinite (and absurdly large) values are drawn as gaps, like NaN: they
+    would make the axis range overflow."""
+    if a is None:
+        return None
+    with np.errstate(invalid="ignore"):
+        return np.where(np.isfinite(a) & (np.abs(a) < 1e300), a, np.nan)
+
+
+def tag_position(ds):
+    s = ds.style
+    xr = s["tag_x"]
+    if xr is None:
+        xk = ds._kept(ds.x)
+        finite = xk[np.isfinite(xk)]
+        xr = float(finite.max()) if finite.size else 0.0
+    xt = float(xr) + float(s["x_offset"])
+    yt = ds.y_at(float(xr)) * float(s["y_scale"]) + float(s["y_offset"]) + float(s["tag_dy"])
+    if not np.isfinite(xt):
+        xt = 0.0
+    if not np.isfinite(yt):
+        yt = 0.0
+    return xt, yt
+
+
+def _nearest_segment(v, segs):
+    if not segs:
+        return 0
+    for k, (lo, hi) in enumerate(segs):
+        if lo <= v <= hi:
+            return k
+    return int(np.argmin([min(abs(v - lo), abs(v - hi)) for lo, hi in segs]))
+
+
+def _legend(ax, settings, entries, anchor=None):
+    """Legend drawn by axes ax; positions refer to the axes anchor (the
+    whole grid of a broken graph), default ax itself."""
+    L = settings["legend"]
+    if not L["show"] or not entries:
+        return None
+    if L["reverse"]:
+        entries = entries[::-1]
+    handles = [h for h, _ in entries]
+    labels = [lab for _, lab in entries]
+    prop = {"size": L["size"]}
+    if L["family"]:
+        prop["family"] = L["family"]
+    kw = dict(prop=prop, frameon=bool(L["frame"]), fancybox=bool(L["fancybox"]),
+              shadow=bool(L["shadow"]), framealpha=float(L["framealpha"]),
+              facecolor=L["facecolor"], edgecolor=L["edgecolor"],
+              markerscale=float(L["markerscale"]), handlelength=float(L["handlelength"]),
+              labelspacing=float(L["labelspacing"]), borderpad=float(L["borderpad"]),
+              columnspacing=float(L["columnspacing"]),
+              labelcolor="linecolor" if L["color_by_line"] else L["textcolor"])
+    kw["ncols" if MPL_VERSION >= (3, 6) else "ncol"] = max(1, int(L["ncols"]))
+    if L["title"]:
+        kw["title"] = L["title"]
+        kw["title_fontsize"] = L["title_size"]
+    loc = L["loc"]
+    if loc == "outside right":
+        kw.update(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0)
+    elif loc == "outside top":
+        kw.update(loc="lower center", bbox_to_anchor=(0.5, 1.02), borderaxespad=0)
+    elif loc == "custom":
+        kw.update(loc="lower left", bbox_to_anchor=(float(L["x"]), float(L["y"])),
+                  borderaxespad=0)
+    else:
+        kw["loc"] = loc
+    if anchor is not None and anchor is not ax:
+        kw.setdefault("bbox_to_anchor", (0, 0, 1, 1))
+        kw["bbox_transform"] = anchor.transAxes
+    leg = ax.legend(handles, labels, **kw)
+    for t in list(leg.get_texts()) + [leg.get_title()]:
+        if not math_ok(t.get_text()):
+            t.set_parse_math(False)
+    leg.set_zorder(40)
+    return leg
+
+
+# ------------------------------------------------------------------ main entry
+def render(project, fig, highlight=()):
+    """Clear *fig* and draw the whole project on it.
+
+    highlight: dataset ids drawn as dots joined by lines (kill-data mode)."""
+    S = project.settings
+    apply_rc(S)
+    fig.clear()
+    F, B = S["figure"], S["broken"]
+    fig.set_facecolor(F["facecolor"])
+    xsegs, ysegs = segments(S, "x"), segments(S, "y")
+    broken = bool(xsegs or ysegs)
+    ncols = len(xsegs) if xsegs else 1
+    nrows = len(ysegs) if ysegs else 1
+    notes = []
+    if F["layout"] == "manual" and (F["left"] >= F["right"] or F["bottom"] >= F["top"]):
+        notes.append("manual margins need left < right and bottom < top: automatic margins used")
+        F = dict(F, layout="tight")
+    _set_layout(fig, F, broken)
+
+    if broken:
+        gs_kw = dict(wspace=_space(B["gap"], ncols) if ncols > 1 else 0.0,
+                     hspace=_space(B["gap"], nrows) if nrows > 1 else 0.0)
+        if xsegs:
+            gs_kw["width_ratios"] = _ratios(B, "x", xsegs, S["xaxis"]["scale"])
+        if ysegs:   # rows are drawn top to bottom, pieces are listed bottom to top
+            gs_kw["height_ratios"] = _ratios(B, "y", ysegs, S["yaxis"]["scale"])[::-1]
+        # One outer cell (handled by the tight layout) split into the pieces;
+        # the gaps between pieces are fixed by samplot.
+        outer = fig.add_gridspec(1, 1)
+        gs = outer[0].subgridspec(nrows, ncols, **gs_kw)
+        main = fig.add_subplot(outer[0])
+        main.set_axis_off()
+        main.set_zorder(-10)
+        main.set_navigate(False)
+        pieces = [[None] * ncols for _ in range(nrows)]
+        for r in range(nrows):
+            for c in range(ncols):
+                kw = {}
+                if r > 0:
+                    kw["sharex"] = pieces[0][c]
+                if c > 0:
+                    kw["sharey"] = pieces[r][0]
+                pieces[r][c] = fig.add_subplot(gs[r, c], **kw)
+    else:
+        main = fig.add_subplot(111)
+        pieces = [[main]]
+    res = RenderResult(pieces, main, broken)
+    res.notes.extend(notes)
+    if S["broken"]["x_on"] and not xsegs:
+        res.notes.append("X break needs at least two pieces with 'from' different from 'to'.")
+    if S["broken"]["y_on"] and not ysegs:
+        res.notes.append("Y break needs at least two pieces with 'from' different from 'to'.")
+
+    hl = set(highlight)
+    dim = bool(hl) and bool(S["view"]["kill_dim"])
+    dot = float(S["view"]["kill_dot"])
+    entries = []
+    for ds in project.datasets:
+        if not ds.style["visible"]:
+            continue
+        mode = "kill" if ds.id in hl else ("dim" if dim else "normal")
+        tag_piece = (0, 0)
+        if ds.style["tag"] and broken:
+            xt, yt = tag_position(ds)
+            tag_piece = (nrows - 1 - _nearest_segment(yt, ysegs) if ysegs else 0,
+                         _nearest_segment(xt, xsegs) if xsegs else 0)
+        res.artists[ds.id] = []
+        handle = None
+        for r in range(nrows):
+            for c in range(ncols):
+                arts, h, curve = _plot_dataset(pieces[r][c], ds, mode,
+                                               draw_tag=(r, c) == tag_piece, dot=dot)
+                res.artists[ds.id].extend(arts)
+                if handle is None:
+                    handle = h
+        res.curves[ds.id] = curve
+        lab = ds.style["label"]
+        if ds.style["in_legend"] and lab and not lab.startswith("_"):
+            entries.append((handle, lab))
+
+    X, Y, Fr = S["xaxis"], S["yaxis"], S["frame"]
+    inner = bool(B["inner_ticks"])
+    frame_vis = {}
+    for r in range(nrows):
+        for c in range(ncols):
+            ax = pieces[r][c]
+            ax.set_facecolor(F["axes_facecolor"])
+            ax.margins(x=max(0.0, float(X["margin"])), y=max(0.0, float(Y["margin"])))
+            _setup_ticks(ax, "x", X, S, r == nrows - 1, r == 0, inner)
+            _setup_ticks(ax, "y", Y, S, c == 0, c == ncols - 1, inner)
+            if xsegs:
+                lo, hi = xsegs[c]
+                ax.set_xlim((hi, lo) if X["invert"] else (lo, hi))
+            else:
+                _limits(ax, "x", X)
+            if ysegs:
+                lo, hi = ysegs[nrows - 1 - r]
+                ax.set_ylim((hi, lo) if Y["invert"] else (lo, hi))
+            else:
+                _limits(ax, "y", Y)
+            outer = {"left": c == 0, "right": c == ncols - 1, "top": r == 0, "bottom": r == nrows - 1}
+            vis = {}
+            for side, sp in ax.spines.items():
+                v = bool(Fr.get(side, True)) if outer.get(side, True) \
+                    else not bool(B["hide_inner_spines"])
+                vis[side] = v
+                sp.set_visible(v)
+                sp.set_linewidth(float(Fr["linewidth"]))
+                sp.set_color(Fr["color"])
+            frame_vis[(r, c)] = vis
+            G = S["grid"]
+            gkw = dict(axis=G["axis"], color=G["color"], linestyle=G["linestyle"],
+                       alpha=float(G["alpha"]))
+            if G["major"]:
+                ax.grid(True, which="major", linewidth=float(G["linewidth"]), **gkw)
+            if G["minor"]:
+                ax.grid(True, which="minor", linewidth=0.6 * float(G["linewidth"]), **gkw)
+            ax.set_axisbelow(True)
+
+    # Axis labels: on the bottom-left / top-left piece, centred on the whole grid
+    XL, YL = S["xlabel"], S["ylabel"]
+    bl, tl = pieces[nrows - 1][0], pieces[0][0]
+    bl.set_xlabel(XL["text"], labelpad=XL["pad"], **text_kw(XL),
+                  **_guard(res, XL["text"], "the X label"))
+    tl.set_ylabel(YL["text"], labelpad=YL["pad"], **text_kw(YL),
+                  **_guard(res, YL["text"], "the Y label"))
+    if broken:
+        bl.xaxis.label.set_transform(blended_transform_factory(main.transAxes, IdentityTransform()))
+        tl.yaxis.label.set_transform(blended_transform_factory(IdentityTransform(), main.transAxes))
+        if ncols > 1:
+            fig.align_xlabels(pieces[nrows - 1])
+        if nrows > 1:
+            fig.align_ylabels([row[0] for row in pieces])
+        _break_marks(res, B, frame_vis)
+
+    T = S["title"]
+    if T["text"]:
+        main.set_title(T["text"], loc=T["loc"], pad=T["pad"], **text_kw(T),
+                       **_guard(res, T["text"], "the title"))
+
+    host = main
+    if broken:                    # legend drawn by the top-right piece, above the others
+        host = pieces[0][ncols - 1]
+        host.set_zorder(1)
+    res.legend = _legend(host, S, entries, anchor=main)
+    bad = [ds.label for ds in project.datasets if ds.style["visible"] and not
+           (math_ok(ds.style["label"]) and math_ok(ds.style["tag"]))]
+    if bad:
+        res.notes.append(f"invalid math text in the label or tag of {', '.join(bad[:3])} "
+                         "(shown as typed)")
+    return res
+
+
+def export_figure(project, path, fmt=None):
+    """Render the project on a new figure of the requested size and save it."""
+    S = project.settings
+    E, F = S["export"], S["figure"]
+    fmt = (fmt or E["format"]).lower()
+    if fmt in RASTER_FORMATS:
+        w = F["width_cm"] * CM * float(E["dpi"])
+        h = F["height_cm"] * CM * float(E["dpi"])
+        if w * h > MAX_PIXELS or w > 65000 or h > 65000:
+            raise ValueError(f"the image would be {w:.0f} x {h:.0f} pixels: "
+                             "reduce the resolution (dpi) or the figure size")
+    fig = Figure(figsize=(F["width_cm"] * CM, F["height_cm"] * CM), dpi=float(E["dpi"]))
+    render(project, fig)
+    kw = dict(format=fmt, dpi=float(E["dpi"]), transparent=bool(E["transparent"]))
+    if not E["transparent"]:
+        kw["facecolor"] = F["facecolor"]
+    if E["bbox"] == "tight":
+        kw.update(bbox_inches="tight", pad_inches=float(E["pad_inches"]))
+    meta = {}
+    if fmt == "pdf":
+        meta = {"Title": E["meta_title"], "Author": E["meta_author"],
+                "Subject": E["meta_subject"], "Keywords": E["meta_keywords"],
+                "Creator": f"samplot {D.VERSION}"}
+    elif fmt == "png":
+        meta = {"Title": E["meta_title"], "Author": E["meta_author"],
+                "Description": E["meta_subject"], "Software": f"samplot {D.VERSION}"}
+    elif fmt == "svg":
+        meta = {"Title": E["meta_title"], "Creator": E["meta_author"],
+                "Description": E["meta_subject"], "Keywords": E["meta_keywords"]}
+    meta = {k: v for k, v in meta.items() if v}
+    if meta:
+        kw["metadata"] = meta
+    rc = {"pdf.fonttype": int(E["pdf_fonttype"]), "ps.fonttype": int(E["pdf_fonttype"]),
+          "svg.fonttype": E["svg_text"]}
+    with matplotlib.rc_context(rc):
+        fig.savefig(path, **kw)
+    return fig
