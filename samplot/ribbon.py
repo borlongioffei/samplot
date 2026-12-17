@@ -29,6 +29,8 @@ class Btn:
 
 
 class Info:
+    """A note: fixed text (str) or a tk.StringVar that the program updates."""
+
     def __init__(self, var, width=None, span=4, color="#555555", wrap=None):
         self.var, self.width, self.span, self.color, self.wrap = var, width, span, color, wrap
 
@@ -63,8 +65,10 @@ class ToolTab(ttk.Frame):
             b.grid(row=row, column=col, columnspan=2, sticky="ew", padx=2, pady=1)
             return 2
         if isinstance(item, Info):
-            lab = ttk.Label(parent, textvariable=item.var, foreground=item.color,
-                            width=item.width, justify="left", wraplength=item.wrap or 0)
+            text = dict(text=item.var) if isinstance(item.var, str) else dict(textvariable=item.var)
+            lab = ttk.Label(parent, foreground=item.color, width=item.width, justify="left",
+                            wraplength=item.wrap or 0, **text)
+            lab.samplot_var = item.var      # a StringVar nobody else keeps would be emptied
             lab.grid(row=row, column=col, columnspan=item.span, sticky="w", padx=4)
             return item.span
         if isinstance(item, Custom):

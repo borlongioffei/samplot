@@ -59,23 +59,31 @@ samplot is a desktop program (Python, matplotlib, Tk) for **looking at and compa
 **Each curve**
 - Plot type: line, dots/markers, line + markers, steps, sticks (vertical bars), filled area.
 - Colour, opacity, line style and width, marker type/size/fill/edge, error bars, drawing order.
+- **Colour picker**: click a colour box to choose among common colours (basic, matplotlib's, a colour-blind safe set, the recently used ones), pick from a colour wheel, or type the code (`#1f77b4`, `red`, `tab:blue`, `C0`, a grey level such as `0.5`).
+- **Marker list with pictures**: every marker name has a picture of the marker next to it, drawn by matplotlib exactly as in the graph.
 - **X offset, Y offset and Y scale factor**; a text tag next to the curve (e.g. the pressure of each spectrum).
 - Select several datasets to change them together.
+
+<p align="center"><img src="docs/screenshot_style.png" width="820" alt="The marker list with a picture of each marker, and the colour picker"><br>
+<sub>The marker list and the colour picker of the Curves tab.</sub></p>
 
 **Arranging curves**
 - **Move curves by hand** with the mouse: X only, Y only, or X and Y. The arrow keys nudge the selected curves by 1 pixel (Shift: 10 pixels).
 - **Separation** of the selected curves: type the Y and X steps, either as values or **as a percentage** of the tallest curve (Y) or of the X range. There are also waterfall stacking, exact shifts, normalisation and colour maps.
-- **Kill data**: in kill mode the selected curves are drawn as dots joined by lines and the cursor becomes a skull ☠. Double-clicking a dot deletes that point. Deleted points are only hidden: the file data stay intact, the deleted rows are saved in the project, and you can restore them.
+- **Move data points** tab: while this tab is open, the curves selected in the list are drawn as dots joined by lines, and the mouse works on single points:
+  - **☠ Delete** (Ctrl+K): the cursor becomes a skull; double-clicking a dot deletes that point. Deleted points are only hidden: the file data stay intact, the deleted rows are saved in the project, and you can restore them.
+  - **✥ Move**: drag a dot to change its value in the table: **only Y** (the default), only X, or freely. The new value is rounded to what one screen pixel can resolve.
+  - Leave the tab and the mouse goes back to its normal job, so no point can be deleted or moved by accident.
 - Every change can be undone (Ctrl+Z / Ctrl+Y).
 
 <table>
   <tr>
     <td width="50%"><img src="docs/arrange.gif" alt="Separation by 100 % of the curve height, then a curve dragged with the mouse"></td>
-    <td width="50%"><img src="docs/kill.gif" alt="Kill mode: a spike is deleted with a double click"></td>
+    <td width="50%"><img src="docs/kill.gif" alt="Move data points: a spike is deleted with a double click, then a bad point is dragged back in Y"></td>
   </tr>
   <tr>
     <td align="center"><sub>Separate the curves by a % of their height, then drag one with the mouse.</sub></td>
-    <td align="center"><sub>Kill data: double-click a spike and it disappears (it can be restored).</sub></td>
+    <td align="center"><sub>Move data points: double-click a spike to delete it, drag a bad point back in Y.</sub></td>
   </tr>
 </table>
 
@@ -155,7 +163,7 @@ Notes:
 - samplot is not on PyPI. An unrelated program already uses the name `samplot` there, so always install from the GitHub URL, a clone, or a release wheel.
 - **File dialogs.** To choose files samplot uses your desktop's own file manager dialog: the GTK dialog through `zenity` (GNOME, Xfce, Cinnamon, MATE, ...) or the KDE dialog through `kdialog` (KDE Plasma, LXQt), whichever is installed and fits your desktop. On Windows and macOS the native dialog is always used. If neither program is installed, samplot falls back to the Tk dialog. To force one, set the environment variable `SAMPLOT_FILE_DIALOG` to `zenity`, `kdialog` or `tk`.
 - To remove the menu entry, run `samplot --uninstall-desktop`. To remove the program, run `pipx uninstall samplot`.
-- Tested on Linux with Python 3.12 and matplotlib 3.8 and 3.11. It should also work on Windows and macOS (python.org Python includes Tk), but this is not tested yet; the skull cursor of kill mode is an X11 cursor and may look different there.
+- Tested on Linux with Python 3.12 and matplotlib 3.8 and 3.11. It should also work on Windows and macOS (python.org Python includes Tk), but this is not tested yet; the skull cursor of the Delete mode is an X11 cursor and may look different there.
 
 ## Quick start
 
@@ -169,7 +177,7 @@ samplot examples/pressure_series.sam    # open a project
 2. **Dataset manager tab**: the table opens in its own window; edit it, choose the X / Y / error columns, compute new columns with Calculate, clone datasets.
 3. **Curves tab**: type, colour, line, markers and tag of the selected datasets (double-click a dataset for all its properties).
 4. **Arrange tab**: separate the selected curves by a value or a %, or choose a drag mode (X, Y, XY) and move curves with the mouse.
-5. **Kill data tab**: turn kill mode on and double-click the bad points of the selected curves.
+5. **Move data points tab**: choose Delete and double-click the bad points of the selected curves, or Move and drag single points (only Y, only X or free).
 6. **Axes, Broken axis, Text & legend tabs**: ranges, labels, ticks, broken axes, fonts and legend. **Figure & export tab**: size in cm and Export (Ctrl+E).
 7. **File > Save project** (Ctrl+S) writes a `.sam` file; **File > Open project** (Ctrl+O) reads it back. **File > Save current style as default** makes new projects start with your look.
 
@@ -179,7 +187,8 @@ samplot examples/pressure_series.sam    # open a project
 |---|---|
 | Move a curve | drag mode X / Y / XY (Arrange tab or Ctrl+1…3), then drag the curve |
 | Nudge the selected curves | arrow keys on the plot (Shift + arrow: 10 pixels) |
-| Delete a point | kill mode (Kill data tab or Ctrl+K), then double-click the dot |
+| Delete a point | Move data points tab, Delete (or Ctrl+K), then double-click the dot |
+| Move a point | Move data points tab, Move (only Y / only X / free), then drag the dot |
 | Edit a table cell | double-click it in the table window (Enter: next row, Tab: next column) |
 | Move the legend | drag it with the mouse |
 | Zoom / pan | toolbar at the bottom left; Home button or Ctrl+R: autoscale |
@@ -251,7 +260,7 @@ To add a property: give it a default in `defaults.py`, use it in `render.py`, an
 pip install -e ".[test]"
 pytest                                            # unit tests (some need a display)
 xvfb-run python3 tools/monkey_test.py --steps 1500 --seed 1   # random GUI stress test
-xvfb-run -s "-screen 0 1960x1000x24" python3 tools/make_screenshots.py   # README pictures
+xvfb-run -a -s "-screen 0 1960x1000x24" python3 tools/make_screenshots.py   # README pictures
 ```
 
 ## Credits

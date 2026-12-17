@@ -11,7 +11,7 @@ A value of None means "automatic".
 
 import copy
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 HOMEPAGE = "https://github.com/borlongioffei/samplot"
 FORMAT_VERSION = 2
 

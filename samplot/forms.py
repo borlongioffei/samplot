@@ -11,18 +11,20 @@ open together without overwriting each other.
 """
 
 import tkinter as tk
-from tkinter import colorchooser, messagebox, ttk
+from tkinter import messagebox, ttk
 
 import matplotlib.colors as mcolors
 from matplotlib import font_manager
 
 
 class Field:
-    """kind: str, float, optfloat, int, bool, choice, color, optcolor, font"""
+    """kind: str, float, optfloat, int, bool, choice, color, optcolor, font.
+    icons="marker" shows a choice list of markers with a picture of each."""
 
     def __init__(self, key, label, kind="str", choices=None, hint="", width=None,
-                 minv=None, maxv=None, span=1):
+                 minv=None, maxv=None, span=1, icons=None):
         self.key, self.label, self.kind = key, label, kind
+        self.icons = icons
         self.span = span        # grid columns taken by the input widget (tool tabs)
         self.choices = choices or []
         self.hint, self.width = hint, width
@@ -77,6 +79,19 @@ class FieldWidget:
                                 text=field.label if compact else "")
             if on_commit:
                 self.bvar.trace_add("write", lambda *a: self._commit())
+        elif k == "choice" and field.icons == "marker":
+            self.labels = [lab for _, lab in field.choices]
+            from .colorpick import marker_icons
+            self.icons = marker_icons(parent, [v for v, _ in field.choices])
+            w = ttk.Menubutton(parent, textvariable=self.var, compound="left",
+                               width=field.width or (14 if compact else 22))
+            menu = tk.Menu(w, tearoff=False)
+            for v, lab in field.choices:
+                menu.add_radiobutton(label=lab, value=lab, variable=self.var,
+                                     image=self.icons.get(v, ""), compound="left",
+                                     command=self._commit)
+            w["menu"] = menu
+            self.var.trace_add("write", lambda *a: self._update_icon())
         elif k == "choice":
             self.labels = [lab for _, lab in field.choices]
             w = ttk.Combobox(parent, textvariable=self.var, values=self.labels,
@@ -136,14 +151,25 @@ class FieldWidget:
             self.swatch.configure(bg="#f0f0f0", text="?")
 
     def _pick_color(self, _event=None):
+        from .colorpick import ColorPicker
+        ColorPicker(self.swatch, initial=self.var.get(), on_pick=self._color_picked,
+                    allow_none=self.f.kind == "optcolor",
+                    title=f"Colour - {self.f.label}" if self.f.label else "Colour")
+
+    def _color_picked(self, code):
         try:
-            init = mcolors.to_hex(self.var.get().strip())
-        except ValueError:
-            init = "#000000"
-        res = colorchooser.askcolor(color=init, parent=self.widget.winfo_toplevel())
-        if res and res[1]:
-            self.var.set(res[1])
-            self._commit()
+            self.var.set(code)
+        except tk.TclError:                 # the field was closed meanwhile
+            return
+        self._commit()
+
+    def _update_icon(self):
+        lab = self.var.get()
+        v = next((v for v, lb in self.f.choices if lb == lab), None)
+        try:
+            self.widget.configure(image=self.icons.get(v, "") if v is not None else "")
+        except (AttributeError, tk.TclError):
+            pass
 
     # --- value access
     def get_str(self):

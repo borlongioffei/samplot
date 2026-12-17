@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Samuele Fanetti
 # This file is part of samplot (https://github.com/borlongioffei/samplot).
 """Main window: side panel (dataset list, tool tabs), canvas, table window, mouse
-tools (drag curves, kill data points), undo/redo, files."""
+tools (drag curves, delete or move data points), undo/redo, files."""
 
 import copy
 import json
@@ -20,6 +20,7 @@ import numpy as np  # noqa: E402
 from matplotlib.backends.backend_tkagg import (  # noqa: E402
     FigureCanvasTkAgg, NavigationToolbar2Tk)
 from matplotlib.figure import Figure  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.transforms import Affine2D  # noqa: E402
 
 from . import dataio, dialogs, projectio, schema  # noqa: E402
@@ -31,7 +32,7 @@ from .forms import PropertyDialog  # noqa: E402
 from .importer import ImportDialog, Source  # noqa: E402
 from .model import Dataset, Project, merge_settings  # noqa: E402
 from .render import CM, export_figure, render  # noqa: E402
-from .ribbon import Btn, Custom, Info, ToolTabs, combo, radio_row, toggle  # noqa: E402
+from .ribbon import Btn, Custom, Info, ToolTabs, combo, radio_row  # noqa: E402
 from .sheet import CalcDialog, TableWindow  # noqa: E402
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "samplot")
@@ -45,6 +46,10 @@ SHORT_KIND = {"line": "line", "scatter": "dots", "line+markers": "line+mk",
               "steps": "steps", "sticks": "sticks", "area": "area"}
 NOT_STYLE = {("xaxis", "min"), ("xaxis", "max"), ("yaxis", "min"), ("yaxis", "max")}
 SKULL = "pirate"          # X11 cursor: skull and crossbones
+POINTS_TAB = "Move data points"
+POINT_MODES = [("off", "Off"), ("kill", "\u2620 Delete"), ("move", "\u2725 Move")]
+MOVE_DIRS = [("y", "Only Y"), ("x", "Only X"), ("xy", "Free")]
+MOVE_CURSORS = {"y": "sb_v_double_arrow", "x": "sb_h_double_arrow", "xy": "fleur"}
 MAX_CANVAS_PX = 4000      # largest side of the canvas on screen, in pixels
 SIDE_WIDTH = 400          # default width of the side panel, pixels
 LIST_HEIGHT = 210         # default height of the dataset list, pixels
@@ -88,10 +93,15 @@ CURVES, ARRANGE (tabs)
   Separation: stack the selected curves with a step given as a value or as a
   percentage of the tallest curve.  Shift, normalise, reset offsets.
 
-KILL DATA (tab)
-  Turn on kill mode: the selected curves are drawn as dots and the cursor
-  becomes a skull.  Double-click a dot to delete that point.  Deleted points
-  are only hidden: they stay in the file data and can be restored.
+MOVE DATA POINTS (tab)
+  Works only while this tab is open, on the datasets selected in the list:
+  their curves are drawn as dots.  Choose what the mouse does:
+    Delete (Ctrl+K): the cursor becomes a skull; double-click a dot to delete
+      that point.  Deleted points are only hidden: they stay in the data and
+      can be restored.
+    Move: drag a dot to change its value in the table, only in Y (default),
+      only in X, or freely.
+  Ctrl+Z undoes both.
 
 AXES, BROKEN AXIS, TEXT & LEGEND, FIGURE & EXPORT (tabs)
   Ranges, scales, labels, ticks; axes broken in 2 or 3 pieces with all the
@@ -225,7 +235,8 @@ class App:
 
         self.drag_var = tk.StringVar(value="off")
         self.zoom_var = tk.StringVar(value="Fit")
-        self.kill_var = tk.BooleanVar(value=False)
+        self.points_var = tk.StringVar(value="off")     # mouse on the points: off/kill/move
+        self.move_dir_var = tk.StringVar(value="y")     # moving points: y / x / xy
         self.data_info = tk.StringVar()
         self.dm_info = tk.StringVar()
         self.sep_info = tk.StringVar()
@@ -239,7 +250,9 @@ class App:
         self._bind_keys()
         self.drag_var.trace_add("write", lambda *a: self._drag_mode_changed())
         self.zoom_var.trace_add("write", lambda *a: self._zoom_changed())
-        self.kill_var.trace_add("write", lambda *a: self._kill_toggled())
+        self.points_var.trace_add("write", lambda *a: self._points_mode_changed())
+        self.move_dir_var.trace_add("write", lambda *a: self._move_dir_changed())
+        self._pdrag = None
         try:
             self.cw.configure(cursor=SKULL)
             self.skull = SKULL
@@ -405,7 +418,7 @@ class App:
                       [F("ds.linewidth", "Width (pt)", "float", minv=0, width=6)],
                       [F("ds.alpha", "Opacity", "float", minv=0, maxv=1, width=6)],
                       [F("ds.step_where", "Steps", "choice", D.STEP_WHERE, width=6)]]),
-            ("Markers", [[F("ds.marker", "Marker", "choice", D.MARKERS, width=12)],
+            ("Markers", [[F("ds.marker", "Marker", "choice", D.MARKERS, width=13, icons="marker")],
                          [F("ds.markersize", "Size (pt)", "float", minv=0, width=6)],
                          [F("ds.marker_fill", "Fill", "choice", D.MARKER_FILL, width=8)],
                          [F("ds.markevery", "Every N points", "int", minv=1, width=6)]]),
@@ -422,8 +435,8 @@ class App:
                 [Custom(lambda p: radio_row(p, self.drag_var,
                                             [("off", "Off"), ("x", "X"), ("y", "Y"),
                                              ("xy", "X and Y")]), span=4)],
-                [Info(tk.StringVar(value="Click near a curve and drag it. Arrow keys move the "
-                                         "selected curves by 1 pixel (Shift: 10)."), wrap=W)]]),
+                [Info("Click near a curve and drag it. Arrow keys move the "
+                      "selected curves by 1 pixel (Shift: 10).", wrap=W)]]),
             ("Separation of the selected curves", [
                 [F("local.sep_y", "Y step", "float", width=8),
                  F("local.sep_y_unit", "", "choice", D.SEP_UNITS, width=15)],
@@ -442,16 +455,23 @@ class App:
                           Btn("Normalise (max = 1)", self.normalise)],
                          [Btn("Waterfall...", self.waterfall_dialog)]]),
         ])
-        T.add_tab("Kill data", [
-            ("Kill data points", [
-                [Custom(lambda p: toggle(p, self.kill_var, "\u2620  Kill mode   (Ctrl+K)"))],
-                [Info(tk.StringVar(value="The selected datasets are drawn as dots. "
-                                         "Double-click a dot to delete that point."), wrap=W)]]),
-            ("Deleted points", [[Info(self.kill_info, wrap=W)],
-                                [Btn("Restore deleted points of the selection", self.restore_points)],
-                                [Btn("Undo (Ctrl+Z)", self.undo)]]),
+        T.add_tab(POINTS_TAB, [
+            ("Mouse on the data points", [
+                [Custom(lambda p: radio_row(p, self.points_var, POINT_MODES), span=4)],
+                [Info("Works only while this tab is open, on the datasets selected "
+                      "in the list: their curves are drawn as dots.", wrap=W)]]),
+            ("\u2620 Delete  (Ctrl+K)", [
+                [Info("Double-click a dot to delete that point. Deleted "
+                      "points are only hidden and can be restored.", wrap=W)],
+                [Info(self.kill_info, wrap=W)],
+                [Btn("Restore deleted points of the selection", self.restore_points)]]),
+            ("\u2725 Move", [
+                [Custom(lambda p: radio_row(p, self.move_dir_var, MOVE_DIRS), span=4)],
+                [Info("Drag a dot: its X and/or Y value changes in the "
+                      "table of the dataset (Ctrl+Z to undo).", wrap=W)]]),
             ("Display", [[F("view.kill_dot", "Dot size (pt)", "float", minv=1, width=6)],
-                         [F("view.kill_dim", "Fade the other curves", "bool")]]),
+                         [F("view.kill_dim", "Fade the other curves", "bool")],
+                         [Btn("Undo (Ctrl+Z)", self.undo)]]),
         ])
         T.add_tab("Axes", [
             ("X axis", [[F("xaxis.min", "From", "optfloat", width=8),
@@ -582,8 +602,10 @@ class App:
             e.add_radiobutton(label=f"Drag curves: {text}", value=value,
                               variable=self.drag_var, accelerator=f"Ctrl+{i}")
         e.add_separator()
-        e.add_checkbutton(label="Kill data mode (double-click deletes points)",
-                          variable=self.kill_var, accelerator="Ctrl+K")
+        for value, text, acc in (("off", "Data points: mouse off", ""),
+                                 ("kill", "Data points: delete (double-click)", "Ctrl+K"),
+                                 ("move", "Data points: move (drag)", "")):
+            e.add_radiobutton(label=text, value=value, variable=self.points_var, accelerator=acc)
 
         d = menu("Data")
         d.add_command(label="Properties of selected...", accelerator="Enter",
@@ -648,7 +670,7 @@ class App:
                          ("<Control-z>", self.undo), ("<Control-y>", self.redo),
                          ("<Control-Z>", self.redo), ("<Control-r>", lambda: self.autoscale("both")),
                          ("<Control-g>", lambda: self.graph_dialog_open(None)),
-                         ("<Control-k>", lambda: self.kill_var.set(not self.kill_var.get())),
+                         ("<Control-k>", self.toggle_kill),
                          ("<F5>", self.redraw), ("<F1>", self.show_guide),
                          ("<F9>", self.toggle_tabs), ("<F10>", self.toggle_list)):
             r.bind(seq, lambda e, c=cmd: (c(), "break")[1])
@@ -727,8 +749,20 @@ class App:
             pass
 
     def _tab_changed(self):
-        if self.tabs.current() == DM_TAB:
+        cur = self.tabs.current()
+        if cur == DM_TAB:
             self.show_table()
+        active = self.points_mode() != "off"
+        if active != getattr(self, "_points_active", False):
+            self._points_active = active
+            self._cancel_point_drag()
+            self._set_points_cursor()
+            self.redraw()
+            if active:
+                self._points_status()
+            else:
+                self.set_status("Data points: the mouse works on them only in the "
+                                f"'{POINTS_TAB}' tab.")
 
     def show_table(self):
         """Open (or bring to front) the window with the table of the selected dataset."""
@@ -757,8 +791,6 @@ class App:
             txt = dict(D.DRAG_MODES)[mode]
             if mode != "off":
                 self._leave_toolbar_mode()
-                if self.kill_var.get():
-                    self.kill_var.set(False)
             self.set_status("Drag mode off." if mode == "off" else
                             f"Drag mode {txt}: click near a curve and drag it; "
                             "arrow keys move the selected datasets.")
@@ -921,7 +953,7 @@ class App:
                 self.result.legend.set_draggable(False)
             except Exception:
                 pass
-        hl = self.selected_ids() if self.kill_var.get() else ()
+        hl = self.selected_ids() if self.points_mode() != "off" else ()
         try:
             self.result = render(self.project, self.fig, highlight=hl)
             self.canvas.draw()
@@ -931,6 +963,8 @@ class App:
             return False
         if self.result.legend is not None:
             self.result.legend.set_draggable(True)
+        if self._pdrag is not None or self._drag:
+            self._reattach_drags()
         self.toolbar.update()
         if self.result.notes:
             self.set_status("⚠ " + "  ".join(self.result.notes))
@@ -1014,7 +1048,7 @@ class App:
         self._sel_job = None
         self.tabs.sync(["ds."])
         self.refresh_panels()
-        if self.kill_var.get():
+        if self.points_mode() != "off":
             self.redraw()
 
     def refresh_panels(self):
@@ -1591,9 +1625,14 @@ class App:
         self.cw.focus_set()
         if event.button != 1:
             return
-        if self.kill_var.get():                 # kill mode: only double-clicks on dots
+        pm = self.points_mode()
+        if pm == "kill":                        # delete: only double-clicks on dots
             if event.dblclick and not self.toolbar.mode:
                 self._kill_point(event)
+            return
+        if pm == "move":                        # move: drag a dot
+            if not self.toolbar.mode:
+                self._start_point_drag(event)
             return
         leg = self.result.legend
         if leg is not None and leg.contains(event)[0]:
@@ -1612,6 +1651,7 @@ class App:
         ax = self._piece(event.x, event.y)
         x0, y0 = ax.transData.inverted().transform((event.x, event.y))
         self._drag = dict(id=ds_id, x0=x0, y0=y0, dx=0.0, dy=0.0, mode=mode, ax=ax,
+                          pi=self._piece_index(ax),
                           arts=[(a, a.get_transform()) for a in self.result.artists.get(ds_id, [])])
         self.cw.configure(cursor="fleur")
 
@@ -1651,25 +1691,230 @@ class App:
         self.changed(tree=False)
         self.set_status(f"{n} point(s) restored.")
 
-    def _kill_toggled(self):
-        on = self.kill_var.get()
-        if on and not self.selected_ids():
-            messagebox.showinfo("Kill data", "Select in the list the dataset(s) whose points "
-                                "you want to delete, then turn kill mode on.", parent=self.root)
-            self.kill_var.set(False)
-            return
-        if on:
-            self._leave_toolbar_mode()
-            if self.drag_var.get() != "off":
-                self.drag_var.set("off")
-            self.set_status("☠ Kill mode: double-click a dot of the highlighted curve(s) "
-                            "to delete it.  Ctrl+K or the tab button to leave.")
+    # ---- mouse on the data points (tab "Move data points")
+    def points_mode(self):
+        """What the mouse does on the data points now: off, kill or move.  It
+        works only while the points tab is open."""
+        mode = self.points_var.get()
+        if mode == "off" or self.tabs.current() != POINTS_TAB:
+            return "off"
+        return mode
+
+    def toggle_kill(self):
+        if self.points_var.get() == "kill" and self.tabs.current() == POINTS_TAB:
+            self.points_var.set("off")
         else:
-            self.set_status("Kill mode off.")
-        self.cw.configure(cursor=self.skull if on else "")
+            self.show_tab(POINTS_TAB)
+            self.points_var.set("kill")
+
+    def _points_mode_changed(self):
+        mode = self.points_var.get()
+        if mode == getattr(self, "_points_prev", "off"):
+            return
+        if mode != "off" and not self.selected_ids():
+            messagebox.showinfo("Data points", "Select in the list the dataset(s) whose points "
+                                "you want to delete or move, then choose the action.",
+                                parent=self.root)
+            self.points_var.set("off")
+            return
+        self._points_prev = mode
+        if mode != "off":
+            self._leave_toolbar_mode()
+            if self.tabs.current() != POINTS_TAB:
+                self.show_tab(POINTS_TAB)       # the actions work only in their tab
+        self._points_active = self.points_mode() != "off"
+        self._cancel_point_drag()
+        self._set_points_cursor()
+        self._points_status()
         self.redraw()
 
+    def _move_dir_changed(self):
+        self._set_points_cursor()
+        if self.points_mode() == "move":
+            self._points_status()
+
+    def _points_status(self):
+        mode = self.points_mode()
+        if mode == "kill":
+            self.set_status("\u2620 Delete points: double-click a dot of the highlighted "
+                            "curve(s).  Ctrl+Z to undo.")
+        elif mode == "move":
+            d = dict(MOVE_DIRS)[self.move_dir_var.get()].lower()
+            self.set_status(f"\u2725 Move points ({d}): drag a dot of the highlighted curve(s).  "
+                            "Ctrl+Z to undo.")
+        else:
+            self.set_status("Data points: mouse off.")
+
+    def _set_points_cursor(self):
+        mode = self.points_mode()
+        cursor = (self.skull if mode == "kill" else
+                  MOVE_CURSORS[self.move_dir_var.get()] if mode == "move" else "")
+        try:
+            self.cw.configure(cursor=cursor)
+        except tk.TclError:
+            self.cw.configure(cursor="")
+
+    def _start_point_drag(self, event):
+        ids = self.selected_ids()
+        hit = self.pick_point(event.x, event.y, ids)
+        if hit is None:
+            self.set_status("\u2725 No dot there: press the mouse right on a dot of the "
+                            "highlighted curve(s) and drag it.")
+            return
+        ds_id, row = hit
+        ds = self.project.get(ds_id)
+        how = self.move_dir_var.get()
+        if how in ("x", "xy") and ds.xcol < 0:
+            if how == "x":
+                self.set_status(f"'{ds.label}': X is the row number, it cannot be moved.  "
+                                "Choose another X column in the table window, or move in Y.")
+                return
+            how = "y"
+        if how in ("y", "xy") and float(ds.style["y_scale"]) == 0:
+            if how == "y":
+                self.set_status(f"'{ds.label}': its Y scale factor is 0, Y cannot be moved.")
+                return
+            how = "x"
+        x, y, _, _, idx = self.result.curves[ds_id]
+        k = int(np.flatnonzero(idx == row)[0])
+        lines = [a for a in self.result.artists.get(ds_id, [])
+                 if isinstance(a, Line2D) and len(a.get_xdata()) == len(x)]
+        ax = self._piece(event.x, event.y)
+        self._pdrag = dict(id=ds_id, row=row, k=k, how=how, ax=ax, pi=self._piece_index(ax),
+                           px=event.x, py=event.y, moved=False,
+                           x0=float(x[k]), y0=float(y[k]), x=float(x[k]), y=float(y[k]),
+                           lines=[(a, np.array(a.get_xdata(), float),
+                                   np.array(a.get_ydata(), float)) for a in lines])
+
+    def _point_drag_motion(self, event):
+        d = self._pdrag
+        if not d["moved"]:
+            if abs(event.x - d["px"]) + abs(event.y - d["py"]) < 3:
+                return                      # a click, not a drag: the value stays as it is
+            d["moved"] = True
+        x, y = d["ax"].transData.inverted().transform((event.x, event.y))
+        if not (np.isfinite(x) and np.isfinite(y)):
+            return
+        d["x"] = float(x) if d["how"] in ("x", "xy") else d["x0"]
+        d["y"] = float(y) if d["how"] in ("y", "xy") else d["y0"]
+        for a, xs, ys in d["lines"]:
+            xs, ys = xs.copy(), ys.copy()
+            xs[d["k"]], ys[d["k"]] = d["x"], d["y"]
+            a.set_data(xs, ys)
+        self.canvas.draw_idle()
+        nx, ny = self._point_raw(d)
+        self.set_status(f"\u2725 Point {d['row'] + 1}:  x = {nx:.6g}   y = {ny:.6g}")
+
+    def _point_raw(self, d):
+        """Table values of the dragged point (the plot shows x + X offset and
+        y * Y scale + Y offset), rounded to what one screen pixel can tell."""
+        ds = self.project.get(d["id"])
+        st = ds.style
+        ys = float(st["y_scale"])
+        qx, qy = self._quantum(d["ax"])
+        nx, ny = float(ds.x[d["row"]]), float(ds.y[d["row"]])
+        if d["how"] in ("x", "xy"):
+            nx = d["x"] - float(st["x_offset"])
+            if qx:
+                nx = round(nx / qx) * qx
+            nx = float(f"{nx:.10g}")
+        if d["how"] in ("y", "xy"):
+            ny = (d["y"] - float(st["y_offset"])) / ys
+            q = qy / abs(ys) if qy else None
+            if q:
+                q = 10.0 ** np.floor(np.log10(q))
+                ny = round(ny / q) * q
+            ny = float(f"{ny:.10g}")
+        return nx, ny
+
+    def _finish_point_drag(self):
+        d, self._pdrag = self._pdrag, None
+        ds = self.project.get(d["id"])
+        if ds is None:
+            return
+        if not d["moved"] or (d["x"], d["y"]) == (d["x0"], d["y0"]):
+            self.redraw()
+            return
+        nx, ny = self._point_raw(d)
+        row = d["row"]
+        ox, oy = float(ds.x[row]), float(ds.y[row])
+        changes = []
+        if d["how"] in ("x", "xy") and ds.xcol >= 0 and nx != ox:
+            changes.append((ds.xcol, nx))
+        if d["how"] in ("y", "xy") and ny != oy:
+            changes.append((ds.ycol, ny))
+        if not changes:
+            self.redraw()
+            return
+        self.push_undo()
+        moved = []
+        for col, v in changes:
+            old = ox if col == ds.xcol else oy
+            moved.append(f"{'x' if col == ds.xcol else 'y'}: {old:.6g} \u2192 {v:.6g}")
+            ds.set_cell(col, row, v)
+            ds.formulas.pop(ds.names[col], None)      # the column is no longer a formula
+        self.changed(tree=False)
+        moved = "   ".join(moved)
+        self.set_status(f"\u2725 Point {row + 1} of '{ds.label}' moved   {moved}   "
+                        "(Ctrl+Z to undo)")
+
+    def _piece_index(self, ax):
+        """Where an axes is in the drawing, to find it again after a redraw."""
+        pieces = list(self.result.axes)
+        return pieces.index(ax) if ax in pieces else (-2 if ax is self.result.ax else -1)
+
+    def _axes_at(self, pi):
+        if pi == -2:
+            return self.result.ax
+        pieces = list(self.result.axes)
+        return pieces[pi] if 0 <= pi < len(pieces) else None
+
+    def _reattach_drags(self):
+        """After a redraw during a drag (e.g. a selection refresh) the axes and
+        lines are new objects: the drag goes on with them."""
+        res = self.result
+        d = self._pdrag
+        if d is not None:
+            curve = res.curves.get(d["id"])
+            pos = np.flatnonzero(curve[4] == d["row"]) if curve is not None else []
+            ax = self._axes_at(d["pi"])
+            if curve is None or len(pos) == 0 or ax is None:
+                self._pdrag = None
+            else:
+                x = curve[0]
+                d["k"], d["ax"] = int(pos[0]), ax
+                d["lines"] = []
+                for a in res.artists.get(d["id"], []):
+                    if isinstance(a, Line2D) and len(a.get_xdata()) == len(x):
+                        xs, ys = np.array(a.get_xdata(), float), np.array(a.get_ydata(), float)
+                        d["lines"].append((a, xs.copy(), ys.copy()))
+                        if d["moved"]:
+                            xs[d["k"]], ys[d["k"]] = d["x"], d["y"]
+                            a.set_data(xs, ys)
+        d = self._drag
+        if d:
+            ax = self._axes_at(d.get("pi", -1))
+            if d["id"] not in res.artists or ax is None:
+                self._drag = None
+                self.cw.configure(cursor="")
+            else:
+                d["ax"] = ax
+                d["arts"] = [(a, a.get_transform()) for a in res.artists.get(d["id"], [])]
+                tr = Affine2D().translate(d["dx"], d["dy"])
+                for a, orig in d["arts"]:
+                    a.set_transform(tr + orig)
+        if self._pdrag is not None or self._drag:
+            self.canvas.draw_idle()
+
+    def _cancel_point_drag(self):
+        if self._pdrag is not None:
+            self._pdrag = None
+            self.redraw()
+
     def on_motion(self, event):
+        if self._pdrag is not None:
+            self._point_drag_motion(event)
+            return
         if self._drag:
             d = self._drag
             x, y = d["ax"].transData.inverted().transform((event.x, event.y))
@@ -1686,8 +1931,11 @@ class App:
             return
         if self.toolbar.mode:
             return
-        if self.kill_var.get():
+        pm = self.points_mode()
+        if pm == "kill":
             cursor = self.skull
+        elif pm == "move":
+            cursor = MOVE_CURSORS[self.move_dir_var.get()]
         elif self.project.settings["view"]["drag_mode"] == "off":
             cursor = ""
         else:
@@ -1701,6 +1949,9 @@ class App:
             self.cw.configure(cursor=cursor)
 
     def on_release(self, event):
+        if self._pdrag is not None:
+            self._finish_point_drag()
+            return
         if self._legend_press is not None:
             before, self._legend_press = self._legend_press, None
             self.root.after(20, lambda: self._legend_moved(before))
@@ -1721,9 +1972,9 @@ class App:
         self.set_status(f"'{ds.label}' moved: X offset {ds.style['x_offset']:.6g}, "
                         f"Y offset {ds.style['y_offset']:.6g}  (Ctrl+Z to undo)")
 
-    def _quantum(self):
+    def _quantum(self, ax=None):
         """Size of one screen pixel in data units, rounded down to a power of 10."""
-        ax = self.result.ax
+        ax = ax or self.result.ax
         inv = ax.transData.inverted()
         c = ax.transAxes.transform((0.5, 0.5))
         p0, p1 = inv.transform(c), inv.transform(c + 1.0)
@@ -1894,7 +2145,8 @@ class App:
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.modified = False
-        self.kill_var.set(False)
+        self._pdrag = None
+        self.points_var.set("off")
         self._sync_view_vars()
         self._update_title()
         self.refresh_tree()

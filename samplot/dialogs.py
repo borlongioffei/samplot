@@ -244,7 +244,7 @@ def dataset_pages():
                 F("step_where", "Step position", "choice", D.STEP_WHERE),
             ]),
             ("Markers", [
-                F("marker", "Marker", "choice", D.MARKERS),
+                F("marker", "Marker", "choice", D.MARKERS, icons="marker"),
                 F("markersize", "Size (pt)", "float", **POS),
                 F("marker_fill", "Fill", "choice", D.MARKER_FILL),
                 F("markeredgewidth", "Edge width (pt)", "float", **POS),

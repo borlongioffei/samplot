@@ -39,7 +39,7 @@ EX = os.path.join(ROOT, "examples")
 # itself (app.py), the drawing and the data model are in almost every picture.
 GRAPH = ["samplot/__init__.py", "samplot/app.py", "samplot/render.py", "samplot/model.py",
          "samplot/defaults.py", "samplot/schema.py", "samplot/projectio.py"]
-PANEL = ["samplot/ribbon.py", "samplot/forms.py", "samplot/dialogs.py"]
+PANEL = ["samplot/ribbon.py", "samplot/forms.py", "samplot/dialogs.py", "samplot/colorpick.py"]
 PRESSURE = ["examples/pressure_series.sam"]
 JOBS = {   # name: (pictures, depends on)   -- run in this order
     "main_window": (["screenshot.png", "tabs.gif", "screenshot_table.png"],
@@ -48,6 +48,8 @@ JOBS = {   # name: (pictures, depends on)   -- run in this order
                   GRAPH + PRESSURE + ["samplot/sheet.py", "samplot/forms.py"]),
     "arrange": (["arrange.gif"], GRAPH + PRESSURE),
     "kill": (["kill.gif"], GRAPH + PRESSURE),
+    "style": (["screenshot_style.png"],
+              GRAPH + PANEL + PRESSURE + ["samplot/colorpick.py"]),
     "broken": (["screenshot_broken.png"], GRAPH + PANEL + ["examples/broken_axis.sam"]),
     "import_preview": (["screenshot_import.png"],
                        ["samplot/app.py", "samplot/importer.py", "samplot/dataio.py",
@@ -237,8 +239,8 @@ def pointer(im, x, y, top=40):
     return im
 
 
-def skull(im, x, y, top=40):
-    ImageDraw.Draw(im).text((x - 13, y + top - 17), "\u2620", font=SKULL_FONT, fill="black",
+def skull(im, x, y, top=40, glyph="\u2620"):
+    ImageDraw.Draw(im).text((x - 13, y + top - 17), glyph, font=SKULL_FONT, fill="black",
                             stroke_width=2, stroke_fill="white")
     return im
 
@@ -363,21 +365,24 @@ def kill():
     ds = by_label("3.1 GPa")
     k = int(np.argmin(abs(ds.plot_x() - 452)))
     app.sheet_set_cell(ds.id, ds.ycol, k, float(ds.columns[ds.ycol][k]) + 420)  # a spike
+    m = int(np.argmin(abs(ds.plot_x() - 575)))
+    app.sheet_set_cell(ds.id, ds.ycol, m, float(ds.columns[ds.ycol][m]) - 150)  # a bad point
     P.settings["xaxis"].update(min=380.0, max=600.0)
-    P.settings["yaxis"].update(min=1080.0, max=2150.0)
+    P.settings["yaxis"].update(min=900.0, max=2150.0)
     app.changed()
     ds = P.get(ds.id)
     select([ds])
-    app.show_tab("Kill data")
-    app.kill_var.set(True)
+    app.show_tab(A.POINTS_TAB)
+    app.points_var.set("kill")
     settle()
     sx, sy = to_canvas(ds.plot_x()[k], ds.plot_y()[k])
     app.cw.event_generate("<Motion>", x=sx + 150, y=sy + 140)
-    frames = [skull(caption(grab_canvas(), "Kill data: the selected curve is drawn as dots"),
-                    sx + 150, sy + 140)]
+    frames = [skull(caption(grab_canvas(), "Move data points tab: the selected curve is drawn "
+                                           "as dots"), sx + 150, sy + 140)]
     app.cw.event_generate("<Motion>", x=sx, y=sy)
     frames.append(skull(caption(grab_canvas(),
-                                "Double-click a bad point (here a cosmic-ray spike)..."), sx, sy))
+                                "\u2620 Delete: double-click a bad point (a cosmic-ray spike)..."),
+                        sx, sy))
     for _ in range(2):
         app.cw.event_generate("<ButtonPress-1>", x=sx, y=sy)
         app.cw.event_generate("<ButtonRelease-1>", x=sx, y=sy)
@@ -386,8 +391,86 @@ def kill():
         raise RuntimeError("kill.gif: the point was not deleted")
     frames.append(skull(caption(grab_canvas(),
                                 "...and it is gone: hidden, not erased, restorable"), sx, sy))
-    save_gif("kill.gif", frames, [1700, 1700, 2600])
-    app.kill_var.set(False)
+    dur = [1700, 1700, 2200]
+
+    # move one point back where it belongs, only in Y
+    app.points_var.set("move")
+    app.move_dir_var.set("y")
+    ds = P.get(ds.id)
+    kept = list(ds.kept_index())
+    mx, my = to_canvas(ds.plot_x()[kept.index(m)], ds.plot_y()[kept.index(m)])
+    ty = to_canvas(ds.plot_x()[kept.index(m)], ds.plot_y()[kept.index(m) - 1])[1]
+    app.cw.event_generate("<Motion>", x=mx, y=my)
+    frames.append(skull(caption(grab_canvas(), "\u2725 Move, only Y: grab a point..."),
+                        mx, my, glyph="\u2195"))
+    dur.append(1500)
+    app.cw.event_generate("<ButtonPress-1>", x=mx, y=my)
+    steps = 10
+    for j in range(1, steps + 1):
+        yy = round(my + (ty - my) * j / steps)
+        app.cw.event_generate("<B1-Motion>", x=mx, y=yy)
+        settle(0.05)
+        frames.append(skull(caption(grab_canvas(), "\u2725 Move, only Y: grab a point... and drag "
+                                                   "it"), mx, yy, glyph="\u2195"))
+        dur.append(90)
+    app.cw.event_generate("<ButtonRelease-1>", x=mx, y=ty)
+    settle()
+    frames.append(skull(caption(grab_canvas(), "Its value in the table changes (Ctrl+Z undoes)"),
+                        mx, ty, glyph="\u2195"))
+    dur.append(2600)
+    save_gif("kill.gif", frames, dur)
+    app.points_var.set("off")
+
+
+def style():
+    """The colour picker and the marker list of the Curves tab."""
+    from samplot.colorpick import ColorPicker
+    open_example("pressure_series.sam")
+    select([by_label("6.8 GPa")])
+    app.show_tab("Curves")
+    tab = app.tabs.tabs_by_name["Curves"]
+    settle()
+    # colour picker
+    cf = tab.fields["ds.color"]
+    cf._pick_color()
+    settle(0.5)
+    pick = [w for w in all_widgets(root) if isinstance(w, ColorPicker)][0]
+    pick.geometry("+0+0")
+    settle(0.5)
+    picker = grab_window(pick)
+    pick.destroy()
+    settle()
+    # marker list: its group, and the list posted where the screen is empty;
+    # put together as the list appears under its button
+    fw = tab.fields["ds.marker"]
+    group = fw.widget.master                       # the "Markers" group
+    gx, gy = group.winfo_rootx() - 6, group.winfo_rooty() - 4
+    gw, gh = group.winfo_width() + 12, group.winfo_height() + 10
+    box = grab(gx, gy, gw, gh)
+    menu = root.nametowidget(fw.widget["menu"])
+    menu.post(1500, 20)
+    settle(0.5)
+    lst = grab(menu.winfo_rootx(), menu.winfo_rooty(), menu.winfo_width(), menu.winfo_height())
+    menu.unpost()
+    settle()
+    mx = fw.widget.winfo_rootx() - gx
+    my = fw.widget.winfo_rooty() + fw.widget.winfo_height() - gy
+    markers = Image.new("RGB", (max(gw, mx + lst.width), max(gh, my + lst.height)), "white")
+    markers.paste(box, (0, 0))
+    markers.paste(lst, (mx, my))
+    gap = 24
+    im = Image.new("RGB", (markers.width + gap + picker.width,
+                           max(markers.height, picker.height)), "white")
+    im.paste(markers, (0, 0))
+    im.paste(picker, (markers.width + gap, 0))
+    save(im, "screenshot_style.png")
+
+
+def all_widgets(w):
+    out = [w]
+    for c in w.winfo_children():
+        out += all_widgets(c)
+    return out
 
 
 def broken():

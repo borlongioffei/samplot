@@ -210,7 +210,7 @@ def cvxy():
 def act_mouse():
     r = rnd.random()
     if r < 0.15: app.drag_var.set(rnd.choice(["off", "x", "y", "xy"]))
-    elif r < 0.2: app.kill_var.set(not app.kill_var.get())
+    elif r < 0.2: app.points_var.set(rnd.choice(["off", "kill", "move"]))
     elif r < 0.23: app.toolbar.zoom()
     elif r < 0.26: app.toolbar.pan()
     x, y = cvxy()
@@ -225,6 +225,66 @@ def act_mouse():
             app.cw.event_generate("<ButtonPress-1>", x=x, y=y); app.cw.event_generate("<ButtonRelease-1>", x=x, y=y)
     if rnd.random() < 0.05: app.toolbar.back()
     if rnd.random() < 0.05: app.toolbar.home()
+
+def act_points():
+    """Delete or move real data points (random clicks seldom hit a dot)."""
+    if rnd.random() < 0.8: app.show_tab(A.POINTS_TAB)
+    app.points_var.set(rnd.choice(["kill", "move", "move", "off"]))
+    app.move_dir_var.set(rnd.choice(["y", "x", "xy"]))
+    root.update()
+    res = app.result
+    ids = [i for i in app.selected_ids() if res is not None and i in res.curves]
+    if not ids: return
+    x, y, _, _, idx = res.curves[rnd.choice(ids)]
+    if len(x) == 0: return
+    k = rnd.randrange(len(x))
+    ax = res.ax
+    try:
+        X, Y = ax.transData.transform((x[k], y[k]))
+    except Exception:
+        return
+    if not (np.isfinite(X) and np.isfinite(Y)): return
+    r = app.fig.bbox.width / max(1, app.cw.winfo_width())
+    tx, ty = int(X / r), int(app.cw.winfo_height() - Y / r)
+    if abs(tx) > 5000 or abs(ty) > 5000: return
+    if rnd.random() < 0.5:
+        for _ in range(2):
+            app.cw.event_generate("<ButtonPress-1>", x=tx, y=ty); app.cw.event_generate("<ButtonRelease-1>", x=tx, y=ty)
+    else:
+        app.cw.event_generate("<ButtonPress-1>", x=tx, y=ty)
+        for _ in range(rnd.randint(0, 5)):
+            app.cw.event_generate("<B1-Motion>", x=tx + rnd.randint(-300, 300), y=ty + rnd.randint(-300, 300))
+            root.update()
+        if rnd.random() < 0.1: app.show_tab("Axes")          # tab changed while dragging
+        app.cw.event_generate("<ButtonRelease-1>", x=tx, y=ty)
+
+def act_color():
+    """Open a colour picker from a colour field and use it at random."""
+    from samplot.colorpick import ColorPicker
+    tab = app.tabs.tabs_by_name[rnd.choice(["Curves", "Text & legend", "Figure & export", "Broken axis"])]
+    fws = [f for f in tab.fields.values() if f.f.kind in ("color", "optcolor")]
+    if not fws: return
+    app.tabs.select(tab); root.update()
+    fw = rnd.choice(fws)
+    fw._pick_color(); root.update()
+    pick = None
+    stack = [root]
+    while stack:
+        w = stack.pop()
+        if isinstance(w, ColorPicker): pick = w
+        stack.extend(w.winfo_children())
+    if pick is None: return
+    for _ in range(rnd.randint(1, 4)):
+        r = rnd.random()
+        if r < 0.3: pick._from_color(rnd.choice(["#ff0000", "tab:blue", "C3", "0.5", "garbage", "", "#12345"]))
+        elif r < 0.5: pick._wheel_click(type("E", (), {"x": rnd.randint(-10, 200), "y": rnd.randint(-10, 200)})())
+        elif r < 0.7: pick.value.set(rnd.uniform(-10, 110)); pick._value_moved()
+        else: pick.code.set(rnd.choice(WEIRD + ["red", "#00ff00", "tab:orange", "none", "C9"])); pick._code_typed()
+        root.update()
+    act = rnd.choice(["ok", "cancel", "auto", "ok"])
+    if act == "ok": pick.ok()
+    elif act == "auto": pick.automatic()
+    if pick.winfo_exists(): pick.destroy()
 
 def act_keys():
     app.cw.focus_force()
@@ -301,7 +361,8 @@ def act_misc():
     else: app.redraw()
 
 ACTIONS = [(act_button, 18), (act_menu, 10), (act_field, 20), (act_select, 12), (act_mouse, 15), (act_keys, 4),
-           (act_sheet, 8), (act_dialog, 6), (act_clip, 2), (act_undo, 6), (act_misc, 5)]
+           (act_sheet, 8), (act_dialog, 6), (act_clip, 2), (act_undo, 6), (act_misc, 5), (act_points, 8),
+           (act_color, 4)]
 WEIGHTED = [a for a, w in ACTIONS for _ in range(w)]
 counts = {}
 no_graph = 0

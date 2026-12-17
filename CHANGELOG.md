@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 - 2026-12-17
+
+- The "Kill data" tab is now **Move data points**, and the mouse works on the points **only while this tab is open**: elsewhere it goes back to its normal job, so points can't be deleted by accident. Ctrl+K opens the tab in Delete mode.
+- New: **move single data points** by dragging them, only in Y (default), only in X or freely. The value changes in the dataset table (rounded to one screen pixel); a column computed by a formula becomes plain values. Undo with Ctrl+Z.
+- New **colour picker**: common colours (basic, matplotlib tab10, colour-blind safe Okabe-Ito, recently used), a colour wheel with brightness, and the colour code (names, #rrggbb, tab:blue, C0, grey levels), with before/now preview.
+- The marker lists show a **picture of each marker** next to its name, drawn by matplotlib.
+- Fixed: the explanation notes in some tool tabs (Arrange, Move data points) could appear empty.
+- `tools/make_screenshots.py`: new picture of the colour picker and marker list; `--for-changes`, `--only`, `--dry-run`, `--list`; a picture is rewritten only if it looks different.
+
 ## 0.3.0 - 2026-12-16
 
 New window layout: more room for the graph, and the graph stays still.
